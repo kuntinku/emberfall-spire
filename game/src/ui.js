@@ -187,14 +187,16 @@ export function combatScreenHtml(run, view) {
 
   const banner = combat.banner
     ? `<div class="combat-banner">${escapeHtml(combat.banner)}</div>` : '';
-  const log = run.log.slice(-3).map((line) => `<div>${escapeHtml(line)}</div>`).join('');
+  // Last two lines only, in the top-right panel — never over the hero plate.
+  const logLines = run.log.slice(-2);
+  const log = logLines.map((line) => `<div>${escapeHtml(line)}</div>`).join('');
   const targetHint = view.selectedCard !== null
     ? '<div class="target-hint">Choose a target — click an enemy (Esc to cancel)</div>' : '';
 
   return `<div class="screen combat-screen">
     ${sceneBackdropSvg(act)}
     ${topBarHtml(run)}
-    ${banner}${targetHint}
+    ${targetHint || banner}
     <div class="battlefield">
       <div class="fighter hero-fighter">
         <div class="turn-pill">Turn ${combat.turn}</div>
@@ -207,7 +209,7 @@ export function combatScreenHtml(run, view) {
       </div>
       <div class="enemy-row">${enemies}</div>
     </div>
-    <div class="combat-log">${log}</div>
+    ${log ? `<div class="combat-log" title="${escapeHtml(logLines.join(' '))}">${log}</div>` : ''}
     <div class="hand-zone">
       <div class="energy-cluster">
         <div class="energy-orb"><span>${combat.energy}</span><small>/ ${combat.maxEnergy}</small></div>
@@ -229,13 +231,24 @@ export function combatScreenHtml(run, view) {
 export function mapScreenHtml(run) {
   const reachable = new Set(reachableNodes(run).map((n) => n.id));
   const width = 860;
-  const height = 600;
+  const height = 640;
+  // Geometry: a 168px left gutter holds the act labels; node columns are
+  // centered at x=505 with 170px spacing (3-node rows: 335/505/675,
+  // 4-node rows: 250/420/590/760), so every node sits inside the panel
+  // with margin. Floors run y=592 (floor 1) to y=64 (boss, floor 15) at
+  // ~37.7px spacing; 36px nodes never overlap the row above/below.
+  // Position comes from the node's index in its row, NOT node.col — the
+  // boss is stored with col=1 in a 1-node row, which used to yield x=NaN
+  // and dump it at the panel's left edge.
+  // Floor 15 gets extra headroom: the 56px boss node needs more clearance
+  // above floor 14 than the regular 37.7px row spacing.
+  const floorY = (floor) => (floor === 15 ? 48 : 592 - ((floor - 1) / 14) * 528);
   const pos = (node) => {
     const row = run.map[node.floor - 1];
-    const spread = row.length === 1 ? [0.5] : row.map((_, i) => 0.14 + (0.72 * i) / (row.length - 1));
+    const index = row.indexOf(node);
     return {
-      x: 40 + spread[node.col] * (width - 80),
-      y: height - 34 - ((node.floor - 1) / 14) * (height - 68),
+      x: 505 + (index - (row.length - 1) / 2) * 170,
+      y: floorY(node.floor),
     };
   };
   let edges = '';
@@ -264,15 +277,21 @@ export function mapScreenHtml(run) {
       nodes += `<button class="${cls}" style="left:${x}px;top:${y}px;--node-color:${meta.color}"
         ${isReachable ? `data-action="travel" data-node="${node.id}"` : 'disabled'}
         title="Floor ${node.floor}: ${meta.label}">
-        ${iconSvg(visited && !isCurrent ? 'star' : meta.icon, node.type === 'boss' ? 30 : 22, '#fff')}
+        ${iconSvg(visited && !isCurrent ? 'star' : meta.icon, node.type === 'boss' ? 26 : 18, '#fff')}
         ${node.type === 'boss' ? '<span class="boss-node-label">BOSS</span>' : ''}
+        ${isCurrent ? '<span class="you-node-label">YOU</span>' : ''}
       </button>`;
     }
   }
+  // Act label centered on the act's middle floor, in the left gutter;
+  // dashed dividers between floors 5/6 and 10/11.
   const actBands = [0, 1, 2].map((act) => {
-    const yTop = height - 34 - ((act * 5 + 4) / 14) * (height - 68) - 22;
-    return `<div class="act-band" style="top:${yTop}px">${ACT_NAMES[act]}</div>`;
-  }).join('');
+    const [numeral, name] = ACT_NAMES[act].split(' · ');
+    return `<div class="act-band" style="top:${floorY(act * 5 + 3)}px">`
+      + `<span>${numeral}</span>${name}</div>`;
+  }).join('')
+    + [5, 10].map((floor) =>
+      `<div class="act-divider" style="top:${(floorY(floor) + floorY(floor + 1)) / 2}px"></div>`).join('');
   const legend = Object.values(NODE_TYPES).map((meta) =>
     `<div class="legend-row"><span class="legend-dot" style="background:${meta.color}">${iconSvg(meta.icon, 14, '#fff')}</span>${meta.label}</div>`,
   ).join('');

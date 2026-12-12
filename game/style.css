@@ -126,12 +126,22 @@ button { font-family: inherit; cursor: pointer; }
 }
 .hero-fighter { width: 290px; }
 .enemy-row { flex: 1; display: flex; justify-content: center; align-items: flex-end; gap: 26px; }
-.fighter { display: flex; flex-direction: column; align-items: center; width: 272px; position: relative; }
+/* Fixed fighter height: the intent pill (or Turn pill) always starts at the
+   same y, below the banner strip under the top bar. If status chips wrap to
+   a second row the art shrinks instead of pushing the intent up under the
+   banner — intents and banner are always simultaneously readable. */
+.fighter {
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+  width: 272px; height: 342px; position: relative;
+}
 .boss-fighter { width: 350px; }
-.fighter-art-wrap { position: relative; height: 258px; display: flex; align-items: flex-end; }
-.boss-fighter .fighter-art-wrap { height: 292px; }
-.fighter-art { height: 258px; filter: drop-shadow(0 10px 14px #00000077); }
-.boss-fighter .fighter-art { height: 292px; }
+.fighter-art-wrap {
+  position: relative; flex: 1 1 auto; min-height: 0; width: 100%;
+  display: flex; align-items: flex-end; justify-content: center;
+}
+.fighter-art { height: 214px; filter: drop-shadow(0 10px 14px #00000077); }
+.battlefield .fighter-art { max-height: 100%; }
+.boss-fighter .fighter-art { height: 228px; }
 .fighter.dead { opacity: 0.25; filter: grayscale(1); }
 .fighter.targetable { cursor: pointer; }
 .fighter.targetable .fighter-art { animation: target-pulse 0.7s ease-in-out infinite alternate; }
@@ -213,23 +223,30 @@ button { font-family: inherit; cursor: pointer; }
 .floater-block { color: #8ad4ff; } .floater-heal { color: #7fe8a8; }
 .floater-debuff { color: #d9b8ff; font-size: 17px; }
 .floater-slain { color: #ffd97a; letter-spacing: 2px; }
+/* Banner strip: directly under the 48px top bar, ending ~94px down. Intent
+   pills start at y=120 (fixed-height fighters), so the banner can never
+   cover them. The battle log sits top-right in the same strip, clear of
+   the centered banner, the intents below it, and the hero plate. */
 .combat-banner {
-  position: absolute; top: 58px; left: 50%; transform: translateX(-50%); z-index: 20;
+  position: absolute; top: 54px; left: 50%; transform: translateX(-50%); z-index: 20;
   background: linear-gradient(#8c3656ee, #6e2438ee);
   border: 2.5px solid #ffd97a; color: #fff3c4;
-  font-size: 19px; font-weight: 800; padding: 8px 26px; border-radius: 999px;
+  font-size: 17px; font-weight: 800; padding: 7px 22px; border-radius: 999px;
   box-shadow: 0 8px 24px #00000088; white-space: nowrap;
 }
 .target-hint {
-  position: absolute; top: 58px; left: 50%; transform: translateX(-50%); z-index: 20;
+  position: absolute; top: 54px; left: 50%; transform: translateX(-50%); z-index: 20;
   background: #17122bee; border: 2px solid #ffd97a; color: #ffd97a;
-  font-size: 17px; font-weight: 800; padding: 7px 22px; border-radius: 999px;
+  font-size: 16px; font-weight: 800; padding: 7px 22px; border-radius: 999px;
+  white-space: nowrap;
 }
 .combat-log {
-  position: absolute; left: 22px; bottom: 262px; z-index: 10;
-  font-size: 13.5px; line-height: 1.45; color: #d9d2f2;
-  text-shadow: 0 1px 3px #000; max-width: 330px;
+  position: absolute; top: 54px; right: 16px; z-index: 10; width: 302px;
+  background: #17122bd9; border: 2px solid #6e5aa8; border-radius: 12px;
+  padding: 7px 11px;
+  font-size: 12.5px; line-height: 1.35; color: #d9d2f2;
 }
+.combat-log div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------------------------------------------------------------- hand zone */
 .hand-zone {
@@ -284,12 +301,23 @@ button { font-family: inherit; cursor: pointer; }
 .map-edge { stroke: #8c7fc0; stroke-width: 3; stroke-dasharray: 7 6; opacity: 0.55; }
 .edge-active { stroke: #ffd97a; stroke-width: 4.5; opacity: 1; }
 .edge-walked { stroke: #3ad4c9; opacity: 0.9; stroke-dasharray: none; }
+/* Act labels live in a reserved left gutter (nodes start at x>=227), so no
+   node column can ever cover them. Dividers mark the act boundaries. */
 .act-band {
-  position: absolute; left: 14px; font-size: 12.5px; font-weight: 900;
-  letter-spacing: 1.6px; color: #a99fd0; text-transform: uppercase;
+  position: absolute; left: 16px; width: 138px; transform: translateY(-50%);
+  font-size: 13px; font-weight: 800; line-height: 1.35;
+  letter-spacing: 1.2px; color: #c9bfe8; text-transform: uppercase;
+}
+.act-band span {
+  display: block; font-family: Georgia, serif; font-size: 19px;
+  letter-spacing: 2px; color: #ffd97a;
+}
+.act-divider {
+  position: absolute; left: 168px; right: 24px; height: 0;
+  border-top: 2px dashed #6e5aa877;
 }
 .map-node {
-  position: absolute; width: 46px; height: 46px; border-radius: 50%;
+  position: absolute; width: 36px; height: 36px; border-radius: 50%;
   transform: translate(-50%, -50%);
   display: grid; place-items: center;
   background: radial-gradient(circle at 35% 30%, #ffffff55, transparent 55%), var(--node-color);
@@ -305,12 +333,13 @@ button { font-family: inherit; cursor: pointer; }
   from { box-shadow: 0 0 6px #ffd97a88; }
   to { box-shadow: 0 0 22px #ffd97add; }
 }
-.node-boss { width: 68px; height: 68px; border-color: #ffd97a; }
-.boss-node-label {
-  position: absolute; bottom: -19px; left: 50%; transform: translateX(-50%);
-  font-size: 12px; font-weight: 900; letter-spacing: 2px; color: #ff9a7a;
-  text-shadow: 0 1px 3px #000;
+.node-boss { width: 56px; height: 56px; border-color: #ffd97a; }
+.boss-node-label, .you-node-label {
+  position: absolute; left: calc(100% + 9px); top: 50%; transform: translateY(-50%);
+  font-size: 12.5px; font-weight: 900; letter-spacing: 2px; color: #ff9a7a;
+  text-shadow: 0 1px 3px #000; white-space: nowrap;
 }
+.you-node-label { color: #fff; left: calc(100% + 7px); }
 .map-side {
   flex: 1; background: #17122bd9; border: 2.5px solid #6e5aa8; border-radius: 18px;
   padding: 22px; align-self: stretch; display: flex; flex-direction: column; gap: 13px;
