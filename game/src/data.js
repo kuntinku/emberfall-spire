@@ -1,176 +1,355 @@
-// EMBERFALL SPIRE content tables: cards, relics, potions, enemies, events.
-// A card is a small effect spec; the engine resolves it and the UI prints its text
-// from the same numbers, so what a card says is always what it does.
-(function () {
-  'use strict';
-  const EF = (window.EF = window.EF || {});
+// Static game data for EMBERFALL SPIRE: the card pool, enemy roster,
+// relics, potions and mystery events. Pure tables only — all rules that
+// interpret these numbers live in engine.js, all drawing lives in art.js.
+//
+// Card effect vocabulary (fx / upFx), interpreted by engine.applyCardEffects:
+//   dmg, hits      damage per hit / number of hits (Strength adds per hit)
+//   aoe            damage hits every living enemy instead of the target
+//   block          gain Block (Dexterity adds)
+//   blockDouble    double current Block (Entrench-style)
+//   draw, energy   draw cards / gain energy this turn
+//   vuln, weak     apply Vulnerable / Weak stacks (to target, or all with *All)
+//   poison, burn   damage-over-time stacks (Poison ticks then decays, Burn ticks flat)
+//   poisonDouble   double the target's Poison
+//   str, dex       permanent Strength / Dexterity for this combat
+//   thorns         attackers take this much damage back
+//   heal           restore HP
+//   exhaustSelf    the card Exhausts instead of going to the discard pile
+//   hitsPerBurn    extra hits equal to the target's Burn stacks (capped)
 
-  // type: attack | skill | power. target: enemy | all | none.
-  // upgrade: field overrides applied when the card is upgraded at a rest site or shop.
-  const CARDS = [
-    // ---- starter deck ----
-    { id: 'strike', name: 'Ember Strike', cost: 1, type: 'attack', rarity: 'starter', target: 'enemy', dmg: 6, icon: 'blade', flavor: 'The first lesson of the Ashwardens.', upgrade: { dmg: 9 } },
-    { id: 'defend', name: 'Ashen Guard', cost: 1, type: 'skill', rarity: 'starter', target: 'none', block: 5, icon: 'shield', flavor: 'Ash remembers being a wall.', upgrade: { block: 8 } },
-    { id: 'kindle', name: 'Kindle', cost: 1, type: 'attack', rarity: 'starter', target: 'enemy', dmg: 4, vuln: 2, icon: 'spark', flavor: 'Catch, then burn.', upgrade: { dmg: 6, vuln: 3 } },
-    // ---- common ----
-    { id: 'cleave', name: 'Cinder Arc', cost: 1, type: 'attack', rarity: 'common', target: 'all', dmg: 8, icon: 'arc', flavor: 'One swing, every throat.', upgrade: { dmg: 11 } },
-    { id: 'twinfang', name: 'Twin Fang', cost: 1, type: 'attack', rarity: 'common', target: 'enemy', dmg: 4, hits: 2, icon: 'fang', flavor: 'It bites twice because once is rude.', upgrade: { dmg: 5 } },
-    { id: 'pommel', name: 'Pommel Tap', cost: 1, type: 'attack', rarity: 'common', target: 'enemy', dmg: 7, draw: 1, icon: 'pommel', flavor: 'A knock, then an idea.', upgrade: { dmg: 9, draw: 2 } },
-    { id: 'shrug', name: 'Shrug It Off', cost: 1, type: 'skill', rarity: 'common', target: 'none', block: 8, draw: 1, icon: 'cloak', flavor: 'Pain is weather. Dress for it.', upgrade: { block: 11 } },
-    { id: 'ironwave', name: 'Iron Wave', cost: 1, type: 'attack', rarity: 'common', target: 'enemy', dmg: 5, block: 5, icon: 'wave', flavor: 'The tide is made of doors.', upgrade: { dmg: 7, block: 7 } },
-    { id: 'dart', name: 'Widow Dart', cost: 1, type: 'attack', rarity: 'common', target: 'enemy', dmg: 3, poison: 3, icon: 'dart', flavor: 'She signs her work in green.', upgrade: { dmg: 4, poison: 5 } },
-    { id: 'trip', name: 'Caltrop Trip', cost: 0, type: 'skill', rarity: 'common', target: 'enemy', weak: 2, icon: 'caltrop', flavor: 'Down you go.', upgrade: { weak: 3 } },
-    { id: 'siphon', name: 'Siphon Warmth', cost: 1, type: 'attack', rarity: 'common', target: 'enemy', dmg: 5, heal: 3, icon: 'siphon', flavor: 'Your heat looks better on me.', upgrade: { dmg: 7, heal: 4 } },
-    { id: 'brace', name: 'Brace for Impact', cost: 2, type: 'skill', rarity: 'common', target: 'none', block: 14, icon: 'brace', flavor: 'Feet planted. Teeth set.', upgrade: { block: 18 } },
-    { id: 'sparkshot', name: 'Spark Shot', cost: 0, type: 'attack', rarity: 'common', target: 'enemy', dmg: 3, icon: 'spark', flavor: 'Small, but it starts fires.', upgrade: { dmg: 5 } },
-    { id: 'smokeveil', name: 'Smoke Veil', cost: 1, type: 'skill', rarity: 'common', target: 'none', block: 6, draw: 2, exhaust: true, icon: 'smoke', flavor: 'Now you see the Ashwarden. Now—', upgrade: { block: 9 } },
-    { id: 'headbutt', name: 'Bell Ringer', cost: 1, type: 'attack', rarity: 'common', target: 'enemy', dmg: 9, weak: 1, icon: 'bell', flavor: 'Ding. Dinner is served.', upgrade: { dmg: 12 } },
-    { id: 'flex', name: 'Stoke the Blood', cost: 0, type: 'skill', rarity: 'common', target: 'none', str: 2, strTemp: 2, icon: 'muscle', flavor: 'Briefly, a furnace.', upgrade: { str: 4, strTemp: 4 } },
-    // ---- uncommon ----
-    { id: 'uppercut', name: 'Foundry Uppercut', cost: 2, type: 'attack', rarity: 'uncommon', target: 'enemy', dmg: 13, vuln: 2, weak: 1, icon: 'fist', flavor: 'Cast in iron. Delivered by hand.', upgrade: { dmg: 17 } },
-    { id: 'inflame', name: 'Inner Furnace', cost: 1, type: 'power', rarity: 'uncommon', target: 'none', str: 2, icon: 'furnace', flavor: 'It never really goes out.', upgrade: { str: 3 } },
-    { id: 'footwork', name: 'Ember Step', cost: 1, type: 'power', rarity: 'uncommon', target: 'none', dex: 2, icon: 'boot', flavor: 'The floor is lava. Good.', upgrade: { dex: 3 } },
-    { id: 'fumes', name: 'Noxious Fumes', cost: 1, type: 'power', rarity: 'uncommon', target: 'none', power: { fumes: 2 }, icon: 'fumes', flavor: 'Breathe deep. Regret it.', upgrade: { power: { fumes: 3 } } },
-    { id: 'flamebarrier', name: 'Flame Barrier', cost: 2, type: 'skill', rarity: 'uncommon', target: 'none', block: 12, thorns: 4, thornsTemp: true, icon: 'barrier', flavor: 'Touch me and learn.', upgrade: { block: 16, thorns: 6 } },
-    { id: 'bloodprice', name: 'Blood Price', cost: 1, type: 'attack', rarity: 'uncommon', target: 'enemy', dmg: 20, selfDmg: 3, icon: 'blood', flavor: 'A fair trade, says the knife.', upgrade: { dmg: 26 } },
-    { id: 'offering', name: 'Burnt Offering', cost: 0, type: 'skill', rarity: 'uncommon', target: 'none', selfDmg: 6, energy: 2, draw: 3, exhaust: true, icon: 'offering', flavor: 'The spire accepts. The spire provides.', upgrade: { draw: 5 } },
-    { id: 'trance', name: 'Battle Trance', cost: 0, type: 'skill', rarity: 'uncommon', target: 'none', draw: 3, noDraw: true, icon: 'trance', flavor: 'Everything narrows to the next blow.', upgrade: { draw: 4 } },
-    { id: 'disarm', name: 'Sunder Weapon', cost: 1, type: 'skill', rarity: 'uncommon', target: 'enemy', enemyStr: -2, exhaust: true, icon: 'sunder', flavor: 'That was your best arm, too.', upgrade: { enemyStr: -3 } },
-    { id: 'boomerang', name: 'Returning Blade', cost: 1, type: 'attack', rarity: 'uncommon', target: 'random', dmg: 3, hits: 3, icon: 'boomerang', flavor: 'It always comes back. So do the screams.', upgrade: { hits: 4 } },
-    { id: 'carnage', name: 'Pyre Charge', cost: 2, type: 'attack', rarity: 'uncommon', target: 'enemy', dmg: 20, ethereal: true, icon: 'pyre', flavor: 'Use it or lose it to the wind.', upgrade: { dmg: 26 } },
-    { id: 'shockwave', name: 'Ashen Shockwave', cost: 2, type: 'skill', rarity: 'uncommon', target: 'all', vuln: 3, weak: 3, exhaust: true, icon: 'shock', flavor: 'The whole room staggers.', upgrade: { cost: 1 } },
-    { id: 'entrench', name: 'Entrench', cost: 2, type: 'skill', rarity: 'uncommon', target: 'none', doubleBlock: true, icon: 'entrench', flavor: 'Dig in. Become geography.', upgrade: { cost: 1 } },
-    { id: 'secondwind', name: 'Second Wind', cost: 1, type: 'skill', rarity: 'uncommon', target: 'none', exhaustHand: 5, icon: 'wind', flavor: 'Burn the plans. Keep the warmth.', upgrade: { exhaustHand: 7 } },
-    { id: 'poisoncloud', name: 'Venom Cloud', cost: 2, type: 'skill', rarity: 'uncommon', target: 'all', poison: 6, icon: 'cloud', flavor: 'A weather system with opinions.', upgrade: { poison: 8 } },
-    { id: 'regen', name: 'Mending Embers', cost: 1, type: 'power', rarity: 'uncommon', target: 'none', regen: 3, icon: 'mend', flavor: 'Slow fire, steady hands.', upgrade: { regen: 4 } },
-    { id: 'rage', name: 'Kindled Rage', cost: 0, type: 'skill', rarity: 'uncommon', target: 'none', power: { rageBlock: 3 }, icon: 'rage', flavor: 'Every blow builds the wall.', upgrade: { power: { rageBlock: 5 } } },
-    // ---- rare ----
-    { id: 'bludgeon', name: 'Anvil Drop', cost: 3, type: 'attack', rarity: 'rare', target: 'enemy', dmg: 32, icon: 'anvil', flavor: 'Gravity, weaponised.', upgrade: { dmg: 42 } },
-    { id: 'immolate', name: 'Immolate', cost: 2, type: 'attack', rarity: 'rare', target: 'all', dmg: 21, addBurn: true, icon: 'immolate', flavor: 'Everyone burns. You just get a receipt.', upgrade: { dmg: 28 } },
-    { id: 'demonform', name: 'Tyrant Form', cost: 3, type: 'power', rarity: 'rare', target: 'none', power: { strPerTurn: 2 }, icon: 'tyrant', flavor: 'Become the thing at the top.', upgrade: { power: { strPerTurn: 3 } } },
-    { id: 'barricade', name: 'Eternal Wall', cost: 3, type: 'power', rarity: 'rare', target: 'none', power: { barricade: 1 }, icon: 'wall', flavor: 'The wall does not sleep.', upgrade: { cost: 2 } },
-    { id: 'limitbreak', name: 'Limit Break', cost: 1, type: 'skill', rarity: 'rare', target: 'none', doubleStr: true, exhaust: true, icon: 'limit', flavor: 'Limits are for other people.', upgrade: { exhaust: false } },
-    { id: 'reaper', name: 'Harvest of Ash', cost: 2, type: 'attack', rarity: 'rare', target: 'all', dmg: 6, healPerHit: true, exhaust: true, icon: 'harvest', flavor: 'Reap, and be mended.', upgrade: { dmg: 8 } },
-    { id: 'feed', name: 'Devour', cost: 1, type: 'attack', rarity: 'rare', target: 'enemy', dmg: 10, maxHpOnKill: 3, exhaust: true, icon: 'devour', flavor: 'The spire feeds its climbers.', upgrade: { dmg: 12, maxHpOnKill: 4 } },
-    { id: 'juggernaut', name: 'Juggernaut Heart', cost: 2, type: 'power', rarity: 'rare', target: 'none', power: { juggernaut: 5 }, icon: 'heart', flavor: 'Your guard strikes back.', upgrade: { power: { juggernaut: 7 } } },
-    { id: 'wraith', name: 'Wraith Shroud', cost: 3, type: 'skill', rarity: 'rare', target: 'none', block: 24, dex: 2, exhaust: true, icon: 'shroud', flavor: 'Half here. Half smoke. All trouble.', upgrade: { block: 30, dex: 3 } },
-    { id: 'meteor', name: 'Falling Star', cost: 4, type: 'attack', rarity: 'rare', target: 'all', dmg: 24, vuln: 2, icon: 'meteor', flavor: 'The sky files a complaint.', upgrade: { dmg: 32 } },
-    // ---- curse / status ----
-    { id: 'burn', name: 'Burn', cost: -1, type: 'curse', rarity: 'curse', target: 'none', unplayable: true, endTurnDmg: 2, icon: 'burn', flavor: 'It smoulders in your hand.', upgrade: {} },
-    { id: 'wound', name: 'Wound', cost: -1, type: 'curse', rarity: 'curse', target: 'none', unplayable: true, icon: 'wound', flavor: 'A reminder, in red.', upgrade: {} },
-    { id: 'doubt', name: 'Doubt', cost: -1, type: 'curse', rarity: 'curse', target: 'none', unplayable: true, endTurnWeak: 1, icon: 'doubt', flavor: 'What if the spire wins?', upgrade: {} },
-  ];
-  const CARD_BY_ID = {};
-  for (const c of CARDS) CARD_BY_ID[c.id] = c;
+function card(id, name, cost, type, rarity, icon, keywords, text, upText, fx, upFx, target = 'enemy') {
+  return { id, name, cost, type, rarity, icon, keywords, text, upText, fx, upFx, target };
+}
 
-  const RELICS = [
-    { id: 'cinderheart', name: 'Cinder Heart', icon: 'heart', text: 'Gain 10 Max HP when picked up.', onPickup: { maxHp: 10 } },
-    { id: 'wardrum', name: 'War Drum', icon: 'drum', text: 'Your first Attack each combat deals 6 extra damage.' },
-    { id: 'scales', name: 'Bronze Scales', icon: 'scales', text: 'Gain 3 Thorns at the start of each combat.' },
-    { id: 'anchor', name: 'Sunken Anchor', icon: 'anchor', text: 'Start each combat with 10 Block.' },
-    { id: 'lantern', name: 'Storm Lantern', icon: 'lantern', text: 'Gain 1 extra Energy on your first turn of each combat.' },
-    { id: 'bloodvial', name: 'Blood Vial', icon: 'vial', text: 'Heal 3 HP at the start of each combat.' },
-    { id: 'marbles', name: 'Bag of Marbles', icon: 'marbles', text: 'At combat start, apply 1 Vulnerable to ALL enemies.' },
-    { id: 'orichalcum', name: 'Orichalcum Plate', icon: 'plate', text: 'If you end your turn with no Block, gain 6 Block.' },
-    { id: 'pennib', name: 'Ember Nib', icon: 'nib', text: 'Every 5th Attack you play deals 12 extra damage.' },
-    { id: 'kunai', name: 'Tri-Edge Kunai', icon: 'kunai', text: 'Every 3 Attacks played in one turn, gain 1 Dexterity.' },
-    { id: 'shuriken', name: 'Tri-Edge Shuriken', icon: 'shuriken', text: 'Every 3 Attacks played in one turn, gain 1 Strength.' },
-    { id: 'meat', name: 'Meat on the Bone', icon: 'meat', text: 'If you end a combat at or below half HP, heal 12 HP.' },
-    { id: 'goldidol', name: 'Golden Idol', icon: 'idol', text: 'Enemies drop 30% more Gold.' },
-    { id: 'wheel', name: 'Prayer Wheel', icon: 'wheel', text: 'Card rewards offer 4 choices instead of 3.' },
-    { id: 'toxic-egg', name: 'Molten Egg', icon: 'egg', text: 'Cards you add to your deck arrive Upgraded.' },
-    { id: 'dreamcatcher', name: 'Dream Catcher', icon: 'dream', text: 'Resting also lets you add a card to your deck.' },
-    { id: 'happyflower', name: 'Sunpetal', icon: 'flower', text: 'Every 3 turns in combat, gain 1 Energy.' },
-    { id: 'thread', name: 'Spool of Thread', icon: 'thread', text: 'Start each combat with 1 Dexterity.' },
-  ];
-  const RELIC_BY_ID = {};
-  for (const r of RELICS) RELIC_BY_ID[r.id] = r;
+export const CARDS = [
+  // ---- Starter / common attacks ----
+  card('strike', 'Ember Strike', 1, 'Attack', 'Common', 'sword', [],
+    'Deal 7 damage.', 'Deal 10 damage.', { dmg: 7 }, { dmg: 10 }),
+  card('guard', 'Ashen Guard', 1, 'Skill', 'Common', 'shield', [],
+    'Gain 6 Block.', 'Gain 9 Block.', { block: 6 }, { block: 9 }, 'self'),
+  card('cinder-jab', 'Cinder Jab', 0, 'Attack', 'Common', 'flame', ['Burn'],
+    'Deal 3 damage. Apply 2 Burn.', 'Deal 4 damage. Apply 3 Burn.',
+    { dmg: 3, burn: 2 }, { dmg: 4, burn: 3 }),
+  card('twin-fangs', 'Twin Fangs', 1, 'Attack', 'Common', 'fangs', [],
+    'Deal 4 damage twice.', 'Deal 6 damage twice.', { dmg: 4, hits: 2 }, { dmg: 6, hits: 2 }),
+  card('shoulder-check', 'Shoulder Check', 1, 'Attack', 'Common', 'ram', ['Vulnerable'],
+    'Deal 7 damage. Apply 1 Vulnerable.', 'Deal 9 damage. Apply 2 Vulnerable.',
+    { dmg: 7, vuln: 1 }, { dmg: 9, vuln: 2 }),
+  card('sweep', 'Lantern Sweep', 1, 'Attack', 'Common', 'lantern', [],
+    'Deal 5 damage to ALL enemies.', 'Deal 8 damage to ALL enemies.',
+    { dmg: 5, aoe: true }, { dmg: 8, aoe: true }, 'all'),
+  card('venom-dart', 'Venom Dart', 1, 'Attack', 'Common', 'dart', ['Poison'],
+    'Deal 4 damage. Apply 4 Poison.', 'Deal 5 damage. Apply 6 Poison.',
+    { dmg: 4, poison: 4 }, { dmg: 5, poison: 6 }),
+  card('quick-step', 'Quick Step', 0, 'Skill', 'Common', 'boot', [],
+    'Gain 3 Block. Draw 1 card.', 'Gain 5 Block. Draw 1 card.',
+    { block: 3, draw: 1 }, { block: 5, draw: 1 }, 'self'),
+  card('brace', 'Brace', 1, 'Skill', 'Common', 'wall', [],
+    'Gain 8 Block.', 'Gain 12 Block.', { block: 8 }, { block: 12 }, 'self'),
+  card('kindle', 'Kindle', 1, 'Skill', 'Common', 'spark', ['Burn'],
+    'Apply 5 Burn to an enemy.', 'Apply 8 Burn to an enemy.',
+    { burn: 5 }, { burn: 8 }),
+  card('trip-wire', 'Trip Wire', 1, 'Skill', 'Common', 'wire', ['Weak'],
+    'Apply 2 Weak. Draw 1 card.', 'Apply 3 Weak. Draw 1 card.',
+    { weak: 2, draw: 1 }, { weak: 3, draw: 1 }),
+  card('pommel', 'Pommel Blow', 1, 'Attack', 'Common', 'hammer', [],
+    'Deal 8 damage. Draw 1 card.', 'Deal 10 damage. Draw 2 cards.',
+    { dmg: 8, draw: 1 }, { dmg: 10, draw: 2 }),
 
-  const POTIONS = [
-    { id: 'firepotion', name: 'Fire Potion', icon: 'flask', text: 'Deal 20 damage to an enemy.', target: 'enemy', dmg: 20 },
-    { id: 'blockpotion', name: 'Stone Potion', icon: 'flask', text: 'Gain 12 Block.', target: 'none', block: 12 },
-    { id: 'energypotion', name: 'Spark Potion', icon: 'flask', text: 'Gain 2 Energy.', target: 'none', energy: 2 },
-    { id: 'healpotion', name: 'Mending Draught', icon: 'flask', text: 'Heal 10 HP. Usable any time.', target: 'none', heal: 10 },
-    { id: 'strengthpotion', name: 'Fury Potion', icon: 'flask', text: 'Gain 2 Strength.', target: 'none', str: 2 },
-    { id: 'poisonpotion', name: 'Venom Flask', icon: 'flask', text: 'Apply 8 Poison to an enemy.', target: 'enemy', poison: 8 },
-  ];
-  const POTION_BY_ID = {};
-  for (const p of POTIONS) POTION_BY_ID[p.id] = p;
+  // ---- Uncommon ----
+  card('flurry', 'Ash Flurry', 1, 'Attack', 'Uncommon', 'wind', [],
+    'Deal 3 damage 3 times.', 'Deal 4 damage 3 times.', { dmg: 3, hits: 3 }, { dmg: 4, hits: 3 }),
+  card('uppercut', 'Bell Uppercut', 2, 'Attack', 'Uncommon', 'bell', ['Weak', 'Vulnerable'],
+    'Deal 13 damage. Apply 1 Weak and 1 Vulnerable.',
+    'Deal 16 damage. Apply 2 Weak and 2 Vulnerable.',
+    { dmg: 13, weak: 1, vuln: 1 }, { dmg: 16, weak: 2, vuln: 2 }),
+  card('entrench', 'Entrench', 2, 'Skill', 'Uncommon', 'fortress', [],
+    'Double your Block.', 'Double your Block. Costs 1.',
+    { blockDouble: true }, { blockDouble: true, costOverride: 1 }, 'self'),
+  card('inflame', 'Inflame', 1, 'Power', 'Uncommon', 'muscle', [],
+    'Gain 2 Strength.', 'Gain 3 Strength.', { str: 2 }, { str: 3 }, 'self'),
+  card('footwork', 'Footwork', 1, 'Power', 'Uncommon', 'feather', [],
+    'Gain 2 Dexterity.', 'Gain 3 Dexterity.', { dex: 2 }, { dex: 3 }, 'self'),
+  card('nocturne', 'Nocturne Veil', 1, 'Skill', 'Uncommon', 'moon', ['Weak'],
+    'Apply 1 Weak to ALL enemies. Gain 6 Block.',
+    'Apply 2 Weak to ALL enemies. Gain 8 Block.',
+    { weakAll: 1, block: 6 }, { weakAll: 2, block: 8 }, 'all'),
+  card('catalyst', 'Catalyst', 1, 'Skill', 'Uncommon', 'vial', ['Poison', 'Exhaust'],
+    'Double an enemy\'s Poison. Exhaust.', 'Triple an enemy\'s Poison. Exhaust.',
+    { poisonDouble: 2, exhaustSelf: true }, { poisonDouble: 3, exhaustSelf: true }),
+  card('second-wind', 'Second Wind', 1, 'Skill', 'Uncommon', 'leaf', ['Exhaust'],
+    'Heal 8 HP. Exhaust.', 'Heal 13 HP. Exhaust.',
+    { heal: 8, exhaustSelf: true }, { heal: 13, exhaustSelf: true }, 'self'),
+  card('offering', 'Burnt Offering', 0, 'Skill', 'Uncommon', 'offering', ['Exhaust'],
+    'Gain 2 Energy. Draw 2 cards. Exhaust.', 'Gain 2 Energy. Draw 3 cards. Exhaust.',
+    { energy: 2, draw: 2, exhaustSelf: true }, { energy: 2, draw: 3, exhaustSelf: true }, 'self'),
+  card('thornmail', 'Thornmail', 1, 'Power', 'Uncommon', 'thorns', [],
+    'Gain 4 Thorns.', 'Gain 6 Thorns.', { thorns: 4 }, { thorns: 6 }, 'self'),
+  card('riposte', 'Riposte', 1, 'Attack', 'Uncommon', 'rapier', [],
+    'Gain 5 Block. Deal 7 damage.', 'Gain 7 Block. Deal 10 damage.',
+    { block: 5, dmg: 7 }, { block: 7, dmg: 10 }),
+  card('searing-wounds', 'Searing Wounds', 2, 'Attack', 'Uncommon', 'wound', ['Burn', 'Vulnerable'],
+    'Deal 10 damage. Apply 3 Burn and 1 Vulnerable.',
+    'Deal 13 damage. Apply 4 Burn and 2 Vulnerable.',
+    { dmg: 10, burn: 3, vuln: 1 }, { dmg: 13, burn: 4, vuln: 2 }),
+  card('acrobatics', 'Acrobatics', 1, 'Skill', 'Uncommon', 'cards', [],
+    'Draw 3 cards.', 'Draw 4 cards.', { draw: 3 }, { draw: 4 }, 'self'),
+  card('shrug', 'Shrug It Off', 1, 'Skill', 'Uncommon', 'cloak', [],
+    'Gain 8 Block. Draw 1 card.', 'Gain 11 Block. Draw 1 card.',
+    { block: 8, draw: 1 }, { block: 11, draw: 1 }, 'self'),
+  card('deadly-poison', 'Deadly Poison', 1, 'Skill', 'Uncommon', 'skull', ['Poison'],
+    'Apply 7 Poison.', 'Apply 10 Poison.', { poison: 7 }, { poison: 10 }),
+  card('whirlwind', 'Ember Whirlwind', 2, 'Attack', 'Uncommon', 'cyclone', [],
+    'Deal 7 damage to ALL enemies twice.', 'Deal 9 damage to ALL enemies twice.',
+    { dmg: 7, hits: 2, aoe: true }, { dmg: 9, hits: 2, aoe: true }, 'all'),
 
-  // Enemy move kinds: attack (dmg, hits), block, buff (str/dex/regen/thorns), debuff (weak/vuln/frail on player),
-  // curse (add card), summon, charge (telegraphs a big hit next), ritual (str per turn).
-  const ENEMIES = [
-    { id: 'ashslime', name: 'Ash Slime', act: 1, hp: [28, 34], art: 'slime', hue: 95, moves: [
-      { kind: 'attack', dmg: 7, w: 3, label: 'Slam' }, { kind: 'debuff', weak: 1, w: 1, label: 'Goop' }, { kind: 'block', block: 6, w: 1, label: 'Harden' }] },
-    { id: 'cinderimp', name: 'Cinder Imp', act: 1, hp: [22, 28], art: 'imp', hue: 18, moves: [
-      { kind: 'attack', dmg: 5, hits: 2, w: 3, label: 'Scratch' }, { kind: 'buff', str: 2, w: 1, label: 'Cackle' }, { kind: 'attack', dmg: 9, w: 2, label: 'Lunge' }] },
-    { id: 'rusthound', name: 'Rust Hound', act: 1, hp: [30, 38], art: 'hound', hue: 28, moves: [
-      { kind: 'attack', dmg: 10, w: 3, label: 'Bite' }, { kind: 'debuff', vuln: 1, w: 1, label: 'Snarl' }, { kind: 'attack', dmg: 4, hits: 3, w: 2, label: 'Maul' }] },
-    { id: 'graverobber', name: 'Grave Robber', act: 1, hp: [34, 42], art: 'robber', hue: 45, moves: [
-      { kind: 'attack', dmg: 8, w: 3, label: 'Shiv' }, { kind: 'block', block: 8, w: 1, label: 'Duck' }, { kind: 'buff', str: 2, w: 1, label: 'Pocket Courage' }] },
-    { id: 'revenant', name: 'Thorn Revenant', act: 2, hp: [40, 48], art: 'revenant', hue: 140, moves: [
-      { kind: 'attack', dmg: 11, w: 3, label: 'Thorn Lash' }, { kind: 'buff', thorns: 3, w: 1, label: 'Bristle' }, { kind: 'debuff', weak: 2, w: 1, label: 'Wither' }] },
-    { id: 'golem', name: 'Furnace Golem', act: 2, hp: [46, 54], art: 'golem', hue: 8, moves: [
-      { kind: 'attack', dmg: 14, w: 2, label: 'Furnace Fist' }, { kind: 'block', block: 14, w: 2, label: 'Plate Up' }, { kind: 'charge', w: 1, label: 'Stoking…' }, { kind: 'attack', dmg: 24, w: 0, label: 'Eruption', afterCharge: true }] },
-    { id: 'acolyte', name: 'Veil Acolyte', act: 2, hp: [40, 48], art: 'acolyte', hue: 265, moves: [
-      { kind: 'ritual', strPerTurn: 2, w: 1, label: 'Chant', once: true }, { kind: 'attack', dmg: 8, w: 3, label: 'Hex Bolt' }, { kind: 'curse', card: 'doubt', w: 1, label: 'Whisper Doubt' }] },
-    { id: 'spider', name: 'Glass Spider', act: 2, hp: [38, 46], art: 'spider', hue: 190, moves: [
-      { kind: 'attack', dmg: 6, hits: 3, w: 2, label: 'Shard Legs' }, { kind: 'debuff', frail: 2, w: 1, label: 'Web' }, { kind: 'attack', dmg: 12, w: 2, label: 'Fang Drop' }] },
-    { id: 'knight', name: 'Obsidian Knight', act: 3, hp: [62, 74], art: 'knight', hue: 230, moves: [
-      { kind: 'attack', dmg: 13, hits: 2, w: 2, label: 'Twin Cuts' }, { kind: 'block', block: 16, w: 1, label: 'Raise Shield' }, { kind: 'buff', str: 3, w: 1, label: 'Oath of Ash' }] },
-    { id: 'herald', name: 'Storm Herald', act: 3, hp: [50, 58], art: 'herald', hue: 205, moves: [
-      { kind: 'attack', dmg: 9, hits: 2, w: 2, label: 'Chain Lightning' }, { kind: 'debuff', vuln: 2, w: 1, label: 'Marked by Storm' }, { kind: 'buff', dex: 0, str: 2, w: 1, label: 'Tailwind' }] },
-    { id: 'witch', name: 'Pyre Witch', act: 3, hp: [46, 54], art: 'witch', hue: 320, moves: [
-      { kind: 'attack', dmg: 15, w: 2, label: 'Pyre Bolt' }, { kind: 'curse', card: 'burn', w: 1, label: 'Scatter Coals' }, { kind: 'buff', regen: 4, w: 1, label: 'Mend in Flame' }] },
-    // elites
-    { id: 'bellbrute', name: 'Brute of Bells', act: 0, elite: true, hp: [82, 92], art: 'brute', hue: 40, moves: [
-      { kind: 'attack', dmg: 14, w: 3, label: 'Bell Slam' }, { kind: 'debuff', weak: 2, vuln: 1, w: 1, label: 'Deafening Toll' }, { kind: 'buff', str: 3, w: 1, label: 'Enrage' }] },
-    { id: 'warden', name: 'Twin Warden', act: 0, elite: true, hp: [58, 66], art: 'warden', hue: 160, moves: [
-      { kind: 'attack', dmg: 10, w: 3, label: 'Spear Thrust' }, { kind: 'block', block: 12, w: 1, label: 'Shieldwall' }, { kind: 'buff', str: 2, w: 1, label: 'Drill' }] },
-    { id: 'saint', name: 'Hollow Saint', act: 0, elite: true, hp: [76, 86], art: 'saint', hue: 42, moves: [
-      { kind: 'ritual', strPerTurn: 2, w: 1, label: 'Litany', once: true }, { kind: 'attack', dmg: 12, hits: 2, w: 2, label: 'Censer Swing' }, { kind: 'curse', card: 'wound', w: 1, label: 'Stigmata' }] },
-    // boss
-    { id: 'tyrant', name: 'The Ember Tyrant', act: 0, boss: true, hp: [196, 196], art: 'tyrant', hue: 12, moves: [
-      { kind: 'attack', dmg: 14, hits: 2, w: 2, label: 'Tyrant’s Claws' },
-      { kind: 'debuff', weak: 2, frail: 2, w: 1, label: 'Crushing Edict' },
-      { kind: 'charge', w: 1, label: 'Gathering the Pyre…' },
-      { kind: 'attack', dmg: 34, w: 0, label: 'WORLD ON FIRE', afterCharge: true },
-      { kind: 'summon', summon: 'cinderimp', w: 1, label: 'Call the Court' },
-      { kind: 'buff', str: 3, block: 20, w: 1, label: 'Crown of Cinders' }] },
-  ];
-  const ENEMY_BY_ID = {};
-  for (const e of ENEMIES) ENEMY_BY_ID[e.id] = e;
+  // ---- Rare ----
+  card('immolate', 'Immolate', 2, 'Attack', 'Rare', 'inferno', ['Burn'],
+    'Deal 16 damage to ALL enemies. Apply 3 Burn to ALL.',
+    'Deal 20 damage to ALL enemies. Apply 4 Burn to ALL.',
+    { dmg: 16, aoe: true, burnAll: 3 }, { dmg: 20, aoe: true, burnAll: 4 }, 'all'),
+  card('bludgeon', 'Cathedral Bell', 3, 'Attack', 'Rare', 'greatbell', [],
+    'Deal 32 damage.', 'Deal 42 damage.', { dmg: 32 }, { dmg: 42 }),
+  card('demon-form', 'Ember Ascendant', 3, 'Power', 'Rare', 'demon', [],
+    'Gain 3 Strength. Gain 1 more each turn.', 'Gain 4 Strength. Gain 1 more each turn.',
+    { str: 3, strPerTurn: 1 }, { str: 4, strPerTurn: 1 }, 'self'),
+  card('barricade', 'Barricade', 3, 'Power', 'Rare', 'gate', [],
+    'Your Block no longer expires.', 'Your Block no longer expires. Costs 2.',
+    { barricade: true }, { barricade: true, costOverride: 2 }, 'self'),
+  card('adrenaline', 'Adrenaline', 0, 'Skill', 'Rare', 'bolt', ['Exhaust'],
+    'Gain 1 Energy. Draw 2 cards. Exhaust.', 'Gain 2 Energy. Draw 2 cards. Exhaust.',
+    { energy: 1, draw: 2, exhaustSelf: true }, { energy: 2, draw: 2, exhaustSelf: true }, 'self'),
+  card('corruption', 'Pyre Heart', 2, 'Power', 'Rare', 'heart', ['Burn'],
+    'At the start of your turn, apply 4 Burn to ALL enemies.',
+    'At the start of your turn, apply 6 Burn to ALL enemies.',
+    { burnAura: 4 }, { burnAura: 6 }, 'self'),
+  card('finisher', 'Last Lantern', 2, 'Attack', 'Rare', 'lantern', ['Burn'],
+    'Deal 5 damage. Repeat for each Burn stack on the target (max 6).',
+    'Deal 7 damage. Repeat for each Burn stack on the target (max 6).',
+    { dmg: 5, hitsPerBurn: 6 }, { dmg: 7, hitsPerBurn: 6 }),
+  card('wraith-form', 'Wraith Form', 3, 'Power', 'Rare', 'ghost', [],
+    'Gain 12 Block. Gain 2 Dexterity.', 'Gain 16 Block. Gain 3 Dexterity.',
+    { block: 12, dex: 2 }, { block: 16, dex: 3 }, 'self'),
+  card('double-tap', 'Echoing Toll', 1, 'Skill', 'Rare', 'echo', ['Exhaust'],
+    'Your next Attack this turn hits twice. Exhaust.',
+    'Your next 2 Attacks this turn hit twice. Exhaust.',
+    { doubleTap: 1, exhaustSelf: true }, { doubleTap: 2, exhaustSelf: true }, 'self'),
+  card('glass-cannon', 'Glass Cannon', 2, 'Attack', 'Rare', 'cannon', ['Vulnerable'],
+    'Deal 24 damage. Apply 2 Vulnerable to yourself.',
+    'Deal 30 damage. Apply 2 Vulnerable to yourself.',
+    { dmg: 24, selfVuln: 2 }, { dmg: 30, selfVuln: 2 }),
+  card('phoenix', 'Phoenix Down', 2, 'Skill', 'Rare', 'phoenix', ['Exhaust'],
+    'Heal 16 HP. Gain 10 Block. Exhaust.', 'Heal 22 HP. Gain 14 Block. Exhaust.',
+    { heal: 16, block: 10, exhaustSelf: true }, { heal: 22, block: 14, exhaustSelf: true }, 'self'),
+  card('storm-of-steel', 'Storm of Steel', 2, 'Attack', 'Rare', 'storm', [],
+    'Deal 4 damage 5 times.', 'Deal 5 damage 5 times.',
+    { dmg: 4, hits: 5 }, { dmg: 5, hits: 5 }),
+  card('cinder-rain', 'Cinder Rain', 2, 'Attack', 'Uncommon', 'storm', ['Burn'],
+    'Deal 6 damage to ALL enemies. Apply 2 Burn to ALL.',
+    'Deal 8 damage to ALL enemies. Apply 3 Burn to ALL.',
+    { dmg: 6, aoe: true, burnAll: 2 }, { dmg: 8, aoe: true, burnAll: 3 }, 'all'),
+  card('aegis-strike', 'Aegis Strike', 2, 'Attack', 'Rare', 'shield', [],
+    'Gain 8 Block. Deal 12 damage.', 'Gain 11 Block. Deal 16 damage.',
+    { block: 8, dmg: 12 }, { block: 11, dmg: 16 }),
+  card('focus', 'Focus', 0, 'Skill', 'Common', 'eye', ['Exhaust'],
+    'Draw 2 cards. Exhaust.', 'Draw 3 cards. Exhaust.',
+    { draw: 2, exhaustSelf: true }, { draw: 3, exhaustSelf: true }, 'self'),
+  card('furnace', 'Furnace Heart', 2, 'Power', 'Uncommon', 'inferno', ['Burn'],
+    'At the start of your turn, apply 2 Burn to ALL enemies.',
+    'At the start of your turn, apply 3 Burn to ALL enemies.',
+    { burnAura: 2 }, { burnAura: 3 }, 'self'),
+];
 
-  const EVENTS = [
-    { id: 'shrine', title: 'Shrine of the First Flame', art: 'shrine', text: 'A bowl of coals that has burned since before the spire had a name. The flame leans toward you, curious.', choices: [
-      { label: 'Offer 25 Gold', hint: 'Upgrade a random card', needGold: 25, effect: 'upgradeRandom', costGold: 25 },
-      { label: 'Warm your hands', hint: 'Heal 14 HP', effect: 'heal', amount: 14 },
-      { label: 'Take a coal', hint: 'Gain a random Relic, take a Burn', effect: 'relicBurn' }] },
-    { id: 'forge', title: 'The Abandoned Forge', art: 'forge', text: 'The bellows still sigh on their own. Tools hang in perfect order, waiting for hands that will not return.', choices: [
-      { label: 'Reforge a card', hint: 'Upgrade a card of your choice', effect: 'upgradeChoice' },
-      { label: 'Melt down a card', hint: 'Remove a card from your deck', effect: 'removeChoice' },
-      { label: 'Pocket the ingots', hint: 'Gain 60 Gold', effect: 'gold', amount: 60 }] },
-    { id: 'mirror', title: 'Mirror of Smoke', art: 'mirror', text: 'Your reflection is a half-second slow, and it is smiling. It holds up a card you do not own. Yet.', choices: [
-      { label: 'Trade reflections', hint: 'Duplicate a card in your deck', effect: 'duplicateChoice' },
-      { label: 'Shatter it', hint: 'Gain 45 Gold, lose 6 HP', effect: 'goldHurt', amount: 45, hurt: 6 },
-      { label: 'Walk away', hint: 'Nothing happens', effect: 'none' }] },
-    { id: 'beggar', title: 'The Ember Beggar', art: 'beggar', text: '“A coin for the cold, Ashwarden? I know things. I know what the Tyrant dreams.”', choices: [
-      { label: 'Give 30 Gold', hint: 'Gain a random Rare card', needGold: 30, effect: 'rareCard', costGold: 30 },
-      { label: 'Give your warmth', hint: 'Lose 8 HP, gain a Relic', effect: 'relicHurt', hurt: 8 },
-      { label: 'Refuse', hint: 'Gain a Doubt', effect: 'curseDoubt' }] },
-    { id: 'library', title: 'Library of Cinders', art: 'library', text: 'Every book here burned once, and remembers it. The pages turn themselves to the good parts.', choices: [
-      { label: 'Read the war histories', hint: 'Add 2 random cards', effect: 'twoCards' },
-      { label: 'Study the wards', hint: 'Gain 8 Max HP', effect: 'maxHp', amount: 8 },
-      { label: 'Burn a book for light', hint: 'Remove a card, heal 8', effect: 'removeHeal', amount: 8 }] },
-    { id: 'gamble', title: 'The Dice of Ash', art: 'dice', text: 'A hooded figure rolls bone dice across a drum skin. “Double or nothing, climber. The spire loves a wager.”', choices: [
-      { label: 'Bet 40 Gold', hint: '50%: gain 90 Gold. Else lose it', needGold: 40, effect: 'gamble', costGold: 40 },
-      { label: 'Bet your blood', hint: 'Lose 10 HP, gain a Rare card', effect: 'rareHurt', hurt: 10 },
-      { label: 'Decline politely', hint: 'Heal 6 HP', effect: 'heal', amount: 6 }] },
-  ];
 
-  EF.CARDS = CARDS; EF.CARD_BY_ID = CARD_BY_ID;
-  EF.RELICS = RELICS; EF.RELIC_BY_ID = RELIC_BY_ID;
-  EF.POTIONS = POTIONS; EF.POTION_BY_ID = POTION_BY_ID;
-  EF.ENEMIES = ENEMIES; EF.ENEMY_BY_ID = ENEMY_BY_ID;
-  EF.EVENTS = EVENTS;
-})();
+export const CARD_BY_ID = Object.fromEntries(CARDS.map((c) => [c.id, c]));
+
+/** The Ashwarden's starting deck: 5 strikes, 4 guards, 1 signature. */
+export const STARTER_DECK = [
+  'strike', 'strike', 'strike', 'strike', 'strike',
+  'guard', 'guard', 'guard', 'guard', 'shoulder-check',
+];
+
+// Enemy move vocabulary: { kind, label, dmg, hits, block, str, weak, vuln, heal }
+// kind: 'attack' | 'guard' | 'buff' | 'debuff' | 'charge' (telegraphs a big hit next)
+function move(kind, label, extra = {}) {
+  return { kind, label, ...extra };
+}
+
+function enemy(id, name, act, hp, art, palette, moves, opts = {}) {
+  return { id, name, act, hp, art, palette, moves, ...opts };
+}
+
+// art: silhouette key drawn by art.js. palette: [main, accent, glow].
+export const ENEMIES = [
+  enemy('censer-acolyte', 'Censer Acolyte', 1, [31, 37], 'acolyte', ['#7a4a8c', '#e8b34b', '#ffd97a'], [
+    move('attack', 'Censer Swing', { dmg: 6 }),
+    move('attack', 'Twin Censers', { dmg: 4, hits: 2 }),
+    move('debuff', 'Choking Incense', { weak: 1 }),
+  ]),
+  enemy('bell-brute', 'Bell Brute', 1, [45, 53], 'brute', ['#8c5a3a', '#d98e4a', '#ffb35c'], [
+    move('attack', 'Bell Slam', { dmg: 9 }),
+    move('guard', 'Tolling Guard', { block: 10 }),
+    move('charge', 'Winding Up', {}),
+    move('attack', 'Deafening Peal', { dmg: 13 }),
+  ]),
+  enemy('hollow-saint', 'Hollow Saint', 1, [29, 35], 'saint', ['#cfd8e6', '#e8b34b', '#fff3c4'], [
+    move('attack', 'Halo Shards', { dmg: 3, hits: 3 }),
+    move('buff', 'False Benediction', { str: 2 }),
+    move('attack', 'Judgement', { dmg: 8 }),
+  ]),
+  enemy('ash-rat', 'Ash Rat', 1, [19, 23], 'rat', ['#5a5f6e', '#c46a5a', '#ff9a7a'], [
+    move('attack', 'Gnaw', { dmg: 5 }),
+    move('attack', 'Scurry Bite', { dmg: 3, hits: 2 }),
+  ]),
+  enemy('moth-swarm', 'Candle Moths', 1, [24, 29], 'moth', ['#d9c9a3', '#e8863a', '#ffd97a'], [
+    move('attack', 'Fluttering Wings', { dmg: 2, hits: 4 }),
+    move('debuff', 'Dust Veil', { weak: 1, vuln: 1 }),
+  ]),
+  enemy('gargoyle', 'Rain Gargoyle', 2, [52, 61], 'gargoyle', ['#4a7a7c', '#7fd4c9', '#b8fff2'], [
+    move('attack', 'Stone Claws', { dmg: 10 }),
+    move('guard', 'Petrify', { block: 14 }),
+    move('attack', 'Dive Bomb', { dmg: 7, hits: 2 }),
+  ]),
+  enemy('veiled-duelist', 'Veiled Duelist', 2, [43, 50], 'duelist', ['#3a4a8c', '#c94a6a', '#ff8fab'], [
+    move('attack', 'Rapier Flurry', { dmg: 4, hits: 3 }),
+    move('debuff', 'Feint', { vuln: 2 }),
+    move('attack', 'Heartseeker', { dmg: 13 }),
+  ]),
+  enemy('pyre-knight', 'Pyre Knight', 2, [59, 68], 'knight', ['#6e3a3a', '#e85a3a', '#ffb35c'], [
+    move('attack', 'Flamebrand', { dmg: 12 }),
+    move('buff', 'Stoke the Pyre', { str: 3 }),
+    move('guard', 'Ember Aegis', { block: 12 }),
+  ]),
+  enemy('choir-wraith', 'Choir Wraith', 2, [40, 47], 'wraith', ['#8ca8d9', '#c9e2ff', '#ffffff'], [
+    move('attack', 'Dirge', { dmg: 7, weak: 1 }),
+    move('attack', 'Crescendo', { dmg: 3, hits: 3 }),
+    move('buff', 'Harmonize', { str: 2, heal: 8 }),
+  ]),
+  enemy('thorn-hag', 'Thorn Hag', 2, [48, 56], 'hag', ['#4a6e3a', '#a8d94a', '#e2ffb8'], [
+    move('debuff', 'Hex of Thorns', { weak: 2 }),
+    move('attack', 'Briar Lash', { dmg: 5, hits: 2 }),
+    move('attack', 'Cauldron Splash', { dmg: 11 }),
+  ]),
+  enemy('obsidian-warden', 'Obsidian Warden', 3, [84, 96], 'warden', ['#2e2a3a', '#9a6ae8', '#c9a8ff'], [
+    move('attack', 'Void Maul', { dmg: 15 }),
+    move('guard', 'Obsidian Shell', { block: 18 }),
+    move('charge', 'Gathering Dark', {}),
+    move('attack', 'Eclipse Slam', { dmg: 22 }),
+  ]),
+  enemy('seraph-husk', 'Seraph Husk', 3, [72, 84], 'seraph', ['#e6d9c9', '#e8b34b', '#fff3c4'], [
+    move('attack', 'Wing Blades', { dmg: 6, hits: 3 }),
+    move('buff', 'Burning Halo', { str: 3 }),
+    move('attack', 'Smite', { dmg: 16 }),
+  ]),
+  enemy('mirror-mime', 'Mirror Mime', 3, [60, 70], 'mime', ['#d9d9e6', '#6a6ae8', '#a8a8ff'], [
+    move('attack', 'Mirrored Strike', { dmg: 9 }),
+    move('debuff', 'Stolen Face', { vuln: 2, weak: 1 }),
+    move('attack', 'Shatter', { dmg: 7, hits: 2 }),
+  ]),
+  // Elites: bigger HP, relic reward.
+  enemy('elite-bell', 'Grand Bellkeeper', 1, [105, 115], 'brute', ['#5a3a6e', '#e8b34b', '#ffd97a'], [
+    move('attack', 'Grand Peal', { dmg: 8, hits: 2 }),
+    move('buff', 'Rouse the Bells', { str: 3 }),
+    move('charge', 'Raising the Hammer', {}),
+    move('attack', 'Cathedral Toll', { dmg: 20 }),
+  ], { elite: true }),
+  enemy('elite-duelist', 'The Pale Duelist', 2, [120, 132], 'duelist', ['#e6e2d9', '#c94a6a', '#ff8fab'], [
+    move('attack', 'Six Cuts', { dmg: 4, hits: 4 }),
+    move('debuff', 'En Garde', { vuln: 2 }),
+    move('attack', 'Coup de Grâce', { dmg: 19 }),
+  ], { elite: true }),
+  enemy('elite-warden', 'Warden of the Deep', 3, [150, 165], 'warden', ['#1e2a3a', '#3ad4c9', '#b8fff2'], [
+    move('attack', 'Abyssal Maul', { dmg: 17 }),
+    move('guard', 'Deep Shell', { block: 22 }),
+    move('attack', 'Twin Tides', { dmg: 11, hits: 2 }),
+    move('buff', 'Pressure Rising', { str: 3 }),
+  ], { elite: true }),
+  // Boss: the Ember Tyrant, three phases (engine escalates its pattern).
+  enemy('ember-tyrant', 'THE EMBER TYRANT', 3, [260, 260], 'tyrant', ['#4a1e2e', '#e85a3a', '#ffd97a'], [
+    move('attack', 'Crownfire', { dmg: 8, hits: 2 }),
+    move('debuff', 'Tyrant\'s Gaze', { weak: 1, vuln: 1 }),
+    move('charge', 'Wings of Cinder', {}),
+    move('attack', 'Spirefall', { dmg: 26 }),
+    move('buff', 'Kindled Crown', { str: 3 }),
+  ], { boss: true }),
+];
+
+export const ENEMY_BY_ID = Object.fromEntries(ENEMIES.map((e) => [e.id, e]));
+
+// Relic effect keys are checked by name in engine.js.
+export const RELICS = [
+  { id: 'lantern-heart', name: 'Lantern Heart', icon: 'lantern', text: 'Start each combat with 1 extra Energy on turn 1.' },
+  { id: 'ember-ring', name: 'Ember Ring', icon: 'ring', text: 'Your first Attack each combat applies 3 Burn.' },
+  { id: 'iron-bark', name: 'Iron Bark', icon: 'bark', text: 'Start each combat with 8 Block.' },
+  { id: 'whetstone', name: 'Whetstone', icon: 'stone', text: 'Start each combat with 1 Strength.' },
+  { id: 'silk-slippers', name: 'Silk Slippers', icon: 'boot', text: 'Start each combat with 1 Dexterity.' },
+  { id: 'blood-vial', name: 'Blood Vial', icon: 'vial', text: 'Heal 3 HP after each combat.' },
+  { id: 'coin-purse', name: 'Coin Purse', icon: 'coins', text: 'Gain 25% more gold from combats.' },
+  { id: 'brass-key', name: 'Brass Key', icon: 'key', text: 'Shop prices are 20% cheaper.' },
+  { id: 'thorn-crown', name: 'Thorn Crown', icon: 'crown', text: 'Start each combat with 3 Thorns.' },
+  { id: 'venom-sac', name: 'Venom Sac', icon: 'sac', text: 'Enemies start combat with 3 Poison.' },
+  { id: 'phoenix-feather', name: 'Phoenix Feather', icon: 'phoenix', text: 'Once per run, survive death at 15 HP.' },
+  { id: 'hourglass', name: 'Cracked Hourglass', icon: 'hourglass', text: 'Draw 1 extra card on turn 1.' },
+  { id: 'war-drum', name: 'War Drum', icon: 'drum', text: 'Every 3rd Attack you play deals 6 extra damage.' },
+  { id: 'moon-pearl', name: 'Moon Pearl', icon: 'pearl', text: 'Rest sites heal 12 extra HP.' },
+  { id: 'soul-candle', name: 'Soul Candle', icon: 'candle', text: 'Elites drop an extra potion.' },
+  { id: 'ember-core', name: 'Ember Core', icon: 'core', text: 'At the start of your turn, apply 2 Burn to a random enemy.' },
+];
+
+export const POTIONS = [
+  { id: 'fire-potion', name: 'Fire Potion', icon: 'flame', text: 'Deal 20 damage to an enemy.', fx: { dmg: 20 } },
+  { id: 'block-potion', name: 'Stone Potion', icon: 'shield', text: 'Gain 14 Block.', fx: { block: 14 } },
+  { id: 'energy-potion', name: 'Spark Potion', icon: 'bolt', text: 'Gain 2 Energy.', fx: { energy: 2 } },
+  { id: 'poison-potion', name: 'Venom Potion', icon: 'skull', text: 'Apply 10 Poison to an enemy.', fx: { poison: 10 } },
+  { id: 'strength-potion', name: 'Giant Potion', icon: 'muscle', text: 'Gain 2 Strength.', fx: { str: 2 } },
+  { id: 'heal-potion', name: 'Ember Draught', icon: 'heart', text: 'Heal 14 HP.', fx: { heal: 14 } },
+];
+
+export const MYSTERY_EVENTS = [
+  {
+    id: 'shrine', title: 'Shrine of Cinders', icon: 'flame',
+    body: 'A brazier burns without fuel. Offerings of ash ring its base, and the flame leans toward you, curious.',
+    choices: [
+      { label: 'Offer 40 gold — gain a relic', effect: 'buy-relic' },
+      { label: 'Breathe the smoke — heal 18 HP', effect: 'heal' },
+      { label: 'Leave it be', effect: 'leave' },
+    ],
+  },
+  {
+    id: 'fountain', title: 'Moonlit Fountain', icon: 'moon',
+    body: 'Silver water mirrors a sky that is not above you. Something glints at the bottom.',
+    choices: [
+      { label: 'Drink deep — heal 24 HP', effect: 'heal-big' },
+      { label: 'Fish for the glint — gain 70 gold, take 6 damage', effect: 'gold-hurt' },
+      { label: 'Walk on', effect: 'leave' },
+    ],
+  },
+  {
+    id: 'forge', title: 'Abandoned Forge', icon: 'hammer',
+    body: 'The coals are still warm. One good strike could reforge a card into something greater.',
+    choices: [
+      { label: 'Upgrade a random card', effect: 'upgrade' },
+      { label: 'Take the tools — gain 55 gold', effect: 'gold' },
+      { label: 'Leave', effect: 'leave' },
+    ],
+  },
+  {
+    id: 'gambler', title: 'The Ash Gambler', icon: 'dice',
+    body: '"One roll, warden. The spire loves a wager." His dice are carved from knucklebones.',
+    choices: [
+      { label: 'Wager 50 gold — double or nothing', effect: 'gamble' },
+      { label: 'Decline politely', effect: 'leave' },
+    ],
+  },
+];
+
+export const NODE_TYPES = {
+  fight: { label: 'Fight', icon: 'sword', color: '#e85a6a' },
+  elite: { label: 'Elite', icon: 'skull', color: '#e8b34b' },
+  rest: { label: 'Rest', icon: 'campfire', color: '#5ad49a' },
+  shop: { label: 'Shop', icon: 'coins', color: '#e8d44b' },
+  mystery: { label: 'Mystery', icon: 'question', color: '#b48ce8' },
+  boss: { label: 'BOSS', icon: 'crown', color: '#ff5a3a' },
+};
+
+export const ACT_NAMES = ['I · The Ashen Nave', 'II · The Drowned Choir', 'III · The Crown of Cinders'];

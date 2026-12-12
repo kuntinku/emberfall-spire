@@ -1,24 +1,15 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>EMBERFALL SPIRE — a roguelike deckbuilder</title>
-<meta name="description" content="Climb 15 floors of a burning spire. Build your deck, read enemy intents, claim relics, and put out the Ember Tyrant.">
-<link rel="stylesheet" href="style.css">
+<meta name="description" content="Climb 15 floors, build a burning deck, and slay the Ember Tyrant. A complete roguelike deckbuilder in the browser: branching map, telegraphed enemy intents, relics, potions, elites and a 3-phase boss."/>
+<link rel="stylesheet" href="style.css"/>
 </head>
 <body>
-<canvas id="bg"></canvas>
-<div id="app">
-  <header id="topbar"></header>
-  <main id="stage"></main>
-</div>
-<script src="src/rng.js"></script>
-<script src="src/data.js"></script>
-<script src="src/art.js"></script>
-<script src="src/audio.js"></script>
-<script src="src/engine.js"></script>
-<script src="src/ui.js"></script>
-<script src="src/main.js"></script>
+<main id="stage" aria-label="Emberfall Spire game"></main>
+<noscript>Emberfall Spire needs JavaScript enabled to climb.</noscript>
+<script type="module" src="src/main.js"></script>
 </body>
 </html>

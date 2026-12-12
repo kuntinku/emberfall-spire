@@ -1,71 +1,109 @@
-// EMBERFALL SPIRE sound: tiny WebAudio synth — card snaps, hits, coins, a low fire bed.
-// Everything is generated; there are no audio files to load.
-(function () {
-  'use strict';
-  const EF = (window.EF = window.EF || {});
-  let ctx = null, master = null, muted = false;
-  try { muted = localStorage.getItem('emberfall-muted') === '1'; } catch (e) { /* private mode */ }
+// Synthesised sound effects via WebAudio — no audio files. A tiny
+// oscillator/noise kit: card whooshes, hits, blocks, coins and fanfares.
+// Everything is lazy-initialised on first user gesture and fails silently
+// where audio is unavailable (headless screenshots included).
 
-  function ensure() {
-    if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return ctx; }
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return null;
-    ctx = new AC();
-    master = ctx.createGain();
-    master.gain.value = muted ? 0 : 0.5;
-    master.connect(ctx.destination);
-    return ctx;
-  }
-  function tone(freq, dur, type, vol, slideTo, delay) {
-    if (!ensure()) return;
-    const t0 = ctx.currentTime + (delay || 0);
-    const osc = ctx.createOscillator(), gain = ctx.createGain();
-    osc.type = type || 'sine';
-    osc.frequency.setValueAtTime(freq, t0);
-    if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(30, slideTo), t0 + dur);
-    gain.gain.setValueAtTime(vol || 0.2, t0);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    osc.connect(gain); gain.connect(master);
-    osc.start(t0); osc.stop(t0 + dur + 0.02);
-  }
-  function noise(dur, vol, filterFreq, delay) {
-    if (!ensure()) return;
-    const t0 = ctx.currentTime + (delay || 0);
-    const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
-    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
-    const src = ctx.createBufferSource(); src.buffer = buffer;
-    const filter = ctx.createBiquadFilter(); filter.type = 'lowpass'; filter.frequency.value = filterFreq || 1200;
-    const gain = ctx.createGain(); gain.gain.value = vol || 0.25;
-    src.connect(filter); filter.connect(gain); gain.connect(master);
-    src.start(t0);
-  }
+let audioContext = null;
+let masterGain = null;
+let muted = false;
 
-  const SFX = {
-    card() { noise(0.08, 0.12, 3800); tone(660, 0.07, 'triangle', 0.06, 990); },
-    hit() { noise(0.16, 0.35, 900); tone(140, 0.18, 'sawtooth', 0.16, 60); },
-    bigHit() { noise(0.3, 0.45, 700); tone(90, 0.35, 'sawtooth', 0.22, 40); tone(55, 0.4, 'sine', 0.3, 32); },
-    block() { tone(320, 0.12, 'square', 0.08, 210); noise(0.06, 0.1, 2400); },
-    hurt() { tone(220, 0.2, 'sawtooth', 0.14, 110); noise(0.12, 0.2, 800); },
-    coin() { tone(1320, 0.09, 'square', 0.07); tone(1760, 0.14, 'square', 0.07, null, 0.07); },
-    heal() { tone(523, 0.25, 'sine', 0.12); tone(784, 0.35, 'sine', 0.12, null, 0.12); },
-    potion() { tone(440, 0.15, 'sine', 0.12, 880); noise(0.2, 0.08, 3000, 0.05); },
-    death() { tone(392, 0.3, 'triangle', 0.16, 196); noise(0.35, 0.2, 500, 0.05); },
-    victory() { [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.32, 'triangle', 0.14, null, i * 0.13)); },
-    defeat() { [392, 330, 262, 196].forEach((f, i) => tone(f, 0.45, 'triangle', 0.15, null, i * 0.22)); },
-    turn() { tone(880, 0.08, 'sine', 0.07); },
-    select() { tone(740, 0.06, 'triangle', 0.08, 880); },
-    error() { tone(160, 0.15, 'square', 0.09, 120); },
-    fire() { noise(0.5, 0.16, 600); tone(70, 0.5, 'sawtooth', 0.06, 45); },
-  };
+function ensureContext() {
+  if (audioContext) return audioContext;
+  try {
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (!Ctor) return null;
+    audioContext = new Ctor();
+    masterGain = audioContext.createGain();
+    masterGain.gain.value = 0.16;
+    masterGain.connect(audioContext.destination);
+  } catch {
+    return null;
+  }
+  return audioContext;
+}
 
-  EF.sfx = function (name) { try { if (SFX[name]) SFX[name](); } catch (e) { /* audio is garnish */ } };
-  EF.isMuted = function () { return muted; };
-  EF.toggleMute = function () {
-    muted = !muted;
-    try { localStorage.setItem('emberfall-muted', muted ? '1' : '0'); } catch (e) { /* ignore */ }
-    if (master) master.gain.value = muted ? 0 : 0.5;
-    return muted;
-  };
-})();
+export function setMuted(value) {
+  muted = value;
+}
+
+export function isMuted() {
+  return muted;
+}
+
+/** One enveloped oscillator note. */
+function tone({ freq = 440, endFreq = null, type = 'sine', seconds = 0.15, delay = 0, volume = 1 }) {
+  const ctx = ensureContext();
+  if (!ctx || muted) return;
+  const start = ctx.currentTime + delay;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, start);
+  if (endFreq) osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), start + seconds);
+  gain.gain.setValueAtTime(volume, start);
+  gain.gain.exponentialRampToValueAtTime(0.001, start + seconds);
+  osc.connect(gain).connect(masterGain);
+  osc.start(start);
+  osc.stop(start + seconds + 0.02);
+}
+
+/** A short filtered noise burst, for impacts and whooshes. */
+function noiseBurst({ seconds = 0.12, delay = 0, volume = 0.7, lowpass = 1200 }) {
+  const ctx = ensureContext();
+  if (!ctx || muted) return;
+  const start = ctx.currentTime + delay;
+  const buffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * seconds), ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.value = lowpass;
+  const gain = ctx.createGain();
+  gain.gain.value = volume;
+  source.connect(filter).connect(gain).connect(masterGain);
+  source.start(start);
+}
+
+/** Named sound effects used across the UI. */
+export const sfx = {
+  click() { tone({ freq: 660, type: 'triangle', seconds: 0.06, volume: 0.5 }); },
+  cardPlay() {
+    noiseBurst({ seconds: 0.14, lowpass: 2400, volume: 0.5 });
+    tone({ freq: 520, endFreq: 880, type: 'triangle', seconds: 0.12, volume: 0.4 });
+  },
+  hit() {
+    noiseBurst({ seconds: 0.16, lowpass: 700, volume: 0.9 });
+    tone({ freq: 160, endFreq: 60, type: 'square', seconds: 0.16, volume: 0.55 });
+  },
+  bigHit() {
+    noiseBurst({ seconds: 0.3, lowpass: 500, volume: 1 });
+    tone({ freq: 110, endFreq: 40, type: 'sawtooth', seconds: 0.32, volume: 0.7 });
+  },
+  block() { tone({ freq: 300, endFreq: 210, type: 'triangle', seconds: 0.14, volume: 0.7 }); },
+  burn() {
+    noiseBurst({ seconds: 0.25, lowpass: 1800, volume: 0.45 });
+    tone({ freq: 220, endFreq: 440, type: 'sawtooth', seconds: 0.2, volume: 0.18 });
+  },
+  poison() { tone({ freq: 480, endFreq: 180, type: 'sine', seconds: 0.28, volume: 0.5 }); },
+  heal() {
+    tone({ freq: 523, type: 'sine', seconds: 0.18, volume: 0.5 });
+    tone({ freq: 784, type: 'sine', seconds: 0.24, delay: 0.1, volume: 0.5 });
+  },
+  coin() {
+    tone({ freq: 988, type: 'square', seconds: 0.07, volume: 0.3 });
+    tone({ freq: 1319, type: 'square', seconds: 0.16, delay: 0.07, volume: 0.3 });
+  },
+  draw() { noiseBurst({ seconds: 0.08, lowpass: 3000, volume: 0.3 }); },
+  turnEnd() { tone({ freq: 392, endFreq: 262, type: 'triangle', seconds: 0.18, volume: 0.5 }); },
+  victory() {
+    [523, 659, 784, 1047].forEach((freq, i) =>
+      tone({ freq, type: 'triangle', seconds: 0.3, delay: i * 0.13, volume: 0.6 }));
+  },
+  defeat() {
+    [392, 330, 262, 196].forEach((freq, i) =>
+      tone({ freq, type: 'triangle', seconds: 0.34, delay: i * 0.16, volume: 0.55 }));
+  },
+  error() { tone({ freq: 180, endFreq: 140, type: 'square', seconds: 0.12, volume: 0.4 }); },
+};

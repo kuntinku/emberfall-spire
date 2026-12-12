@@ -1,508 +1,726 @@
-// EMBERFALL SPIRE engine: run state, the branching spire map, and turn-based card combat.
-// No DOM in here — the UI renders state and forwards clicks; every rule lives in this file,
-// which is why the same code can be play-tested headlessly in Node.
-(function () {
-  'use strict';
-  const EF = (window.EF = window.EF || {});
-  const FLOORS = 15; // rows 0..13 to climb, row 14 is the Tyrant
+// EMBERFALL SPIRE game engine: run state, map generation, combat rules,
+// rewards, shop, rest and events. DOM-free — ui.js renders whatever this
+// module computes, and the same code runs headless in Node for bot tests.
 
-  function cardSpec(inst) {
-    const base = EF.CARD_BY_ID[inst.id];
-    if (!inst.up) return base;
-    return Object.assign({}, base, base.upgrade || {});
-  }
-  function actOf(floor) { return floor < 5 ? 1 : floor < 10 ? 2 : 3; }
+import { createRng } from './rng.js';
+import { CARD_BY_ID, CARDS, ENEMIES, ENEMY_BY_ID, MYSTERY_EVENTS, POTIONS, RELICS, STARTER_DECK } from './data.js';
 
-  // ---------- run setup ----------
-  function newRun(seedText, heat) {
-    const rng = EF.makeRng(seedText);
-    const run = {
-      seed: seedText, heat: heat || 0, rng,
-      floor: -1, nodeId: null, map: genMap(rng),
-      hp: 76, maxHp: 76, gold: 99,
-      deck: [], relics: [], potions: [null, null, null],
-      stats: { kills: 0, elites: 0, cardsPlayed: 0, damageDealt: 0, damageTaken: 0, goldEarned: 0, turns: 0 },
-      visited: [],
-    };
-    if (run.heat >= 1) { run.maxHp -= 6; run.hp -= 6; }
-    if (run.heat >= 3) run.gold = 60;
-    const starter = ['strike', 'strike', 'strike', 'strike', 'defend', 'defend', 'defend', 'defend', 'kindle', 'sparkshot'];
-    run.deck = starter.map((id) => ({ id, up: false }));
-    gainRelic(run, 'cinderheart', true);
-    return run;
-  }
+export const MAX_FLOOR = 15;
+export const HAND_LIMIT = 10;
 
-  function genMap(rng) {
-    const rows = [];
-    for (let f = 0; f < FLOORS; f++) {
-      if (f === FLOORS - 1) { rows.push([{ id: f + '-0', floor: f, col: 1.5, type: 'boss', next: [] }]); continue; }
-      const count = f === 0 ? 3 : rng.range(2, 4);
-      const cols = rng.shuffle([0, 1, 2, 3]).slice(0, count).sort((a, b) => a - b);
-      rows.push(cols.map((col, i) => ({ id: f + '-' + i, floor: f, col, type: 'combat', next: [] })));
+let uidCounter = 1;
+const nextUid = () => uidCounter++;
+
+/** A deck entry: a card id plus whether it has been upgraded (+) . */
+export function makeCardInstance(cardId, upgraded = false) {
+  return { uid: nextUid(), id: cardId, upgraded };
+}
+
+export function cardDef(instance) {
+  return CARD_BY_ID[instance.id];
+}
+
+export function cardCost(instance) {
+  const def = cardDef(instance);
+  if (instance.upgraded && def.upFx.costOverride !== undefined) return def.upFx.costOverride;
+  return def.cost;
+}
+
+export function cardText(instance) {
+  const def = cardDef(instance);
+  return instance.upgraded ? def.upText : def.text;
+}
+
+export function cardFx(instance) {
+  const def = cardDef(instance);
+  return instance.upgraded ? def.upFx : def.fx;
+}
+
+// ---------------------------------------------------------------- run setup
+
+/** Start a fresh run. heat = difficulty level 0..3 chosen on the title screen. */
+export function createRun(seedText, heat = 0) {
+  const rng = createRng(seedText);
+  const run = {
+    seed: seedText,
+    heat,
+    rng,
+    screen: 'map', // map | combat | reward | shop | rest | event | victory | defeat
+    hp: 72,
+    maxHp: 72,
+    gold: 99,
+    floor: 0, // rows climbed (0 = before floor 1)
+    deck: STARTER_DECK.map((id) => makeCardInstance(id)),
+    relics: ['lantern-heart'],
+    potions: ['fire-potion'],
+    map: generateMap(rng),
+    currentNodeId: null,
+    visitedNodeIds: [],
+    combat: null,
+    reward: null,
+    shop: null,
+    event: null,
+    phoenixUsed: false,
+    kills: 0,
+    cardsPlayed: 0,
+    log: [],
+  };
+  if (heat >= 1) run.maxHp = run.hp = 64;
+  if (heat >= 2) run.gold = 60;
+  return run;
+}
+
+/**
+ * Build the 15-floor branching map: 3 acts of 5 rows, 3-4 nodes per row,
+ * edges fanning forward, boss alone on floor 15. Rest/shop rows are seeded
+ * so every path can breathe; elites never appear on floor 1.
+ */
+export function generateMap(rng) {
+  const rows = [];
+  for (let floor = 1; floor <= MAX_FLOOR; floor++) {
+    if (floor === MAX_FLOOR) {
+      rows.push([{ id: `f${floor}-0`, floor, col: 1, type: 'boss', next: [] }]);
+      continue;
     }
-    // edges: each node links to the nearest node(s) above; then guarantee every node above is reachable
-    for (let f = 0; f < FLOORS - 1; f++) {
-      for (const node of rows[f]) {
-        const above = rows[f + 1].slice().sort((a, b) => Math.abs(a.col - node.col) - Math.abs(b.col - node.col));
-        node.next.push(above[0].id);
-        if (above[1] && rng.chance(0.55) && Math.abs(above[1].col - node.col) <= 1.6) node.next.push(above[1].id);
+    const width = floor % 5 === 0 ? 3 : rng.pick([3, 3, 4]);
+    const row = [];
+    for (let col = 0; col < width; col++) {
+      row.push({ id: `f${floor}-${col}`, floor, col, type: rollNodeType(rng, floor), next: [] });
+    }
+    rows.push(row);
+  }
+  // Guarantee at least one rest and one shop per act.
+  for (let act = 0; act < 3; act++) {
+    const actRows = rows.slice(act * 5, act * 5 + 5).filter((r) => r[0].type !== 'boss');
+    const flat = actRows.flat();
+    if (!flat.some((n) => n.type === 'rest')) rng.pick(flat).type = 'rest';
+    if (!flat.some((n) => n.type === 'shop')) rng.pick(flat.filter((n) => n.type === 'fight')).type = 'shop';
+  }
+  // Wire edges: each node links to 1-2 nodes in the next row near its column.
+  for (let r = 0; r < rows.length - 1; r++) {
+    const here = rows[r];
+    const above = rows[r + 1];
+    for (const node of here) {
+      const sorted = [...above].sort(
+        (a, b) => Math.abs(a.col - node.col) - Math.abs(b.col - node.col),
+      );
+      node.next = [sorted[0].id];
+      if (sorted[1] && rng.chance(0.55)) node.next.push(sorted[1].id);
+    }
+    // No orphan nodes above: give every upper node at least one parent.
+    for (const upper of above) {
+      if (!here.some((n) => n.next.includes(upper.id))) {
+        const parent = [...here].sort(
+          (a, b) => Math.abs(a.col - upper.col) - Math.abs(b.col - upper.col),
+        )[0];
+        parent.next.push(upper.id);
       }
-      for (const up of rows[f + 1]) {
-        if (!rows[f].some((n) => n.next.includes(up.id))) {
-          const nearest = rows[f].slice().sort((a, b) => Math.abs(a.col - up.col) - Math.abs(b.col - up.col))[0];
-          nearest.next.push(up.id);
-        }
-      }
     }
-    // node types by floor band, with the classic guarantees: rest before the boss, no early elites
-    for (let f = 1; f < FLOORS - 1; f++) {
-      for (const node of rows[f]) {
-        if (f === FLOORS - 2) { node.type = 'rest'; continue; }
-        const table = f < 4
-          ? [['combat', 62], ['event', 18], ['shop', 8], ['rest', 12]]
-          : f < 9
-            ? [['combat', 48], ['elite', 14], ['event', 16], ['shop', 9], ['rest', 13]]
-            : [['combat', 44], ['elite', 16], ['event', 14], ['shop', 10], ['rest', 16]];
-        node.type = rng.weighted(table);
-      }
-      // at least one plain fight per row keeps the climb honest
-      if (!rows[f].some((n) => n.type === 'combat' || n.type === 'elite')) rows[f][0].type = 'combat';
-    }
-    return rows;
   }
-  function nodeById(run, id) {
-    for (const row of run.map) for (const n of row) if (n.id === id) return n;
-    return null;
-  }
-  function reachableNodes(run) {
-    if (run.floor < 0) return run.map[0];
-    const cur = nodeById(run, run.nodeId);
-    return cur ? cur.next.map((id) => nodeById(run, id)) : [];
-  }
+  return rows;
+}
 
-  function hasRelic(run, id) { return run.relics.includes(id); }
-  function gainRelic(run, id, silent) {
-    if (hasRelic(run, id)) return false;
-    run.relics.push(id);
-    const r = EF.RELIC_BY_ID[id];
-    if (r.onPickup && r.onPickup.maxHp) { run.maxHp += r.onPickup.maxHp; run.hp += r.onPickup.maxHp; }
-    return true;
-  }
-  function randomRelic(run) {
-    const pool = EF.RELICS.filter((r) => !hasRelic(run, r.id));
-    return pool.length ? run.rng.pick(pool).id : null;
-  }
-  function addCardToDeck(run, id) {
-    const up = hasRelic(run, 'toxic-egg') && EF.CARD_BY_ID[id].rarity !== 'curse';
-    run.deck.push({ id, up });
-  }
-  function rollCardChoices(run, count, rarityBoost) {
-    const out = [];
-    let guard = 0;
-    while (out.length < count && guard++ < 200) {
-      const roll = run.rng.next() * 100;
-      const rareAt = 97 - (rarityBoost || 0), uncommonAt = 62 - (rarityBoost || 0);
-      const rarity = roll >= rareAt ? 'rare' : roll >= uncommonAt ? 'uncommon' : 'common';
-      const pool = EF.CARDS.filter((c) => c.rarity === rarity);
-      const pick = run.rng.pick(pool);
-      if (!out.includes(pick.id)) out.push(pick.id);
-    }
-    return out;
-  }
+function rollNodeType(rng, floor) {
+  if (floor === 1) return 'fight';
+  if (floor % 5 === 0) return rng.pickWeighted([['elite', 3], ['rest', 2], ['shop', 1]]);
+  return rng.pickWeighted([
+    ['fight', 46], ['elite', 12], ['mystery', 16], ['rest', 12], ['shop', 9],
+  ]);
+}
 
-  // ---------- combat ----------
-  function spawnEnemy(run, defId, floor) {
-    const def = EF.ENEMY_BY_ID[defId];
-    const scale = 1 + Math.max(0, floor - 4) * 0.03 + run.heat * 0.06;
-    const hp = Math.round(run.rng.range(def.hp[0], def.hp[1]) * (def.boss ? 1 + run.heat * 0.08 : scale));
-    return {
-      defId, name: def.name, art: def.art, hue: def.hue, elite: !!def.elite, boss: !!def.boss,
-      hp, maxHp: hp, block: 0, dmgMul: 0.82 + run.heat * 0.05, intent: null, charged: false, phase: 1, usedOnce: {},
-      st: { str: 0, dex: 0, weak: 0, vuln: 0, frail: 0, poison: 0, thorns: 0, regen: 0, ritual: 0 },
-    };
+export function findNode(run, nodeId) {
+  for (const row of run.map) {
+    const found = row.find((n) => n.id === nodeId);
+    if (found) return found;
   }
-  function encounterFor(run, node) {
-    const act = actOf(node.floor);
-    if (node.type === 'boss') return ['tyrant'];
-    if (node.type === 'elite') {
-      const elites = ['bellbrute', 'saint'];
-      if (run.rng.chance(0.4)) return ['warden', 'warden'];
-      return [run.rng.pick(elites)];
-    }
-    const pool = EF.ENEMIES.filter((e) => e.act === act).map((e) => e.id);
-    const roll = run.rng.next();
-    if (node.floor >= 3 && roll < 0.26) return [run.rng.pick(pool), run.rng.pick(pool)];
-    if (node.floor >= 9 && roll < 0.34) return [run.rng.pick(pool), run.rng.pick(pool), run.rng.pick(pool)];
-    return [run.rng.pick(pool)];
-  }
+  return null;
+}
 
-  function startCombat(run, node) {
-    const combat = {
-      node, turn: 0, energy: 3, maxEnergy: 3,
-      drawPile: run.rng.shuffle(run.deck.map((c) => ({ id: c.id, up: c.up }))),
-      hand: [], discard: [], exhaustPile: [],
-      enemies: encounterFor(run, node).map((id) => spawnEnemy(run, id, node.floor)),
-      playerBlock: 0, attacksThisTurn: 0, attacksTotal: 0, firstAttackDone: false,
-      st: { str: 0, dex: 0, weak: 0, vuln: 0, frail: 0, poison: 0, thorns: 0, regen: 0 },
-      powers: { fumes: 0, rageBlock: 0, juggernaut: 0, barricade: 0, strPerTurn: 0 },
-      strTempLoss: 0, thornsTemp: 0, noDraw: false, over: false, won: false, log: [],
-    };
-    if (hasRelic(run, 'anchor')) combat.playerBlock += 10;
-    if (hasRelic(run, 'scales')) combat.st.thorns += 3;
-    if (hasRelic(run, 'thread')) combat.st.dex += 1;
-    if (hasRelic(run, 'bloodvial')) run.hp = Math.min(run.maxHp, run.hp + 3);
-    if (hasRelic(run, 'marbles')) for (const e of combat.enemies) e.st.vuln += 1;
-    for (const e of combat.enemies) chooseIntent(run, combat, e);
-    beginPlayerTurn(run, combat, true);
-    return combat;
-  }
+/** Nodes the player may travel to right now. */
+export function reachableNodes(run) {
+  if (!run.currentNodeId) return run.map[0];
+  const current = findNode(run, run.currentNodeId);
+  return current.next.map((id) => findNode(run, id)).filter(Boolean);
+}
 
-  function chooseIntent(run, combat, enemy) {
-    const def = EF.ENEMY_BY_ID[enemy.defId];
-    if (enemy.charged) {
-      enemy.intent = def.moves.find((m) => m.afterCharge) || def.moves[0];
-      enemy.charged = false;
-      return;
-    }
-    const options = def.moves.filter((m) => m.w > 0 && !(m.once && enemy.usedOnce[m.label]) &&
-      !(m.kind === 'summon' && combat.enemies.filter((e) => e.hp > 0).length >= 3));
-    enemy.intent = run.rng.weighted(options.map((m) => [m, m.w]));
-    if (enemy.intent.once) enemy.usedOnce[enemy.intent.label] = true;
-  }
-  // The damage an intent will deal right now, for the telegraph above the enemy's head.
-  function intentDamage(enemy) {
-    const m = enemy.intent;
-    if (!m || m.kind !== 'attack') return null;
-    let dmg = Math.round(m.dmg * enemy.dmgMul) + enemy.st.str;
-    if (enemy.st.weak > 0) dmg = Math.floor(dmg * 0.75);
-    return { dmg: Math.max(0, dmg), hits: m.hits || 1 };
-  }
+export function actForFloor(floor) {
+  return Math.min(3, Math.ceil(floor / 5));
+}
 
-  function drawCards(run, combat, n, events) {
-    for (let i = 0; i < n; i++) {
-      if (combat.hand.length >= 10) return;
-      if (!combat.drawPile.length) {
-        if (!combat.discard.length) return;
-        combat.drawPile = run.rng.shuffle(combat.discard);
-        combat.discard = [];
-        if (events) events.push({ t: 'shuffle' });
-      }
-      combat.hand.push(combat.drawPile.pop());
-    }
-  }
+export function hasRelic(run, relicId) {
+  return run.relics.includes(relicId);
+}
 
-  function beginPlayerTurn(run, combat, first) {
-    combat.turn += 1;
-    run.stats.turns += 1;
-    if (!first) {
-      if (!combat.powers.barricade) combat.playerBlock = 0;
-      if (combat.st.regen > 0) { run.hp = Math.min(run.maxHp, run.hp + combat.st.regen); combat.st.regen -= 1; }
-      if (combat.powers.strPerTurn) combat.st.str += combat.powers.strPerTurn;
-      if (combat.powers.fumes) for (const e of alive(combat)) e.st.poison += combat.powers.fumes;
-    }
-    combat.energy = combat.maxEnergy + (first && hasRelic(run, 'lantern') ? 1 : 0) +
-      (hasRelic(run, 'happyflower') && combat.turn % 3 === 0 ? 1 : 0);
-    combat.attacksThisTurn = 0;
-    combat.noDraw = false;
-    drawCards(run, combat, 5);
-  }
-  function alive(combat) { return combat.enemies.filter((e) => e.hp > 0); }
+// ------------------------------------------------------------------- combat
 
-  function gainBlock(run, combat, amount, events) {
-    let block = amount + combat.st.dex;
-    if (combat.st.frail > 0) block = Math.floor(block * 0.75);
-    block = Math.max(0, block);
-    combat.playerBlock += block;
-    if (events && block > 0) events.push({ t: 'block', who: 'player', amount: block });
-    if (combat.powers.juggernaut && alive(combat).length) {
-      const target = run.rng.pick(alive(combat));
-      damageEnemy(run, combat, target, combat.powers.juggernaut, events, true);
-    }
-    return block;
+function spawnEnemy(run, enemyId) {
+  const def = ENEMY_BY_ID[enemyId];
+  const hpScale = 1 + run.heat * 0.12;
+  const hp = Math.round(run.rng.intBetween(def.hp[0], def.hp[1]) * hpScale);
+  const enemy = {
+    uid: nextUid(),
+    defId: def.id,
+    name: def.name,
+    hp,
+    maxHp: hp,
+    block: 0,
+    str: 0,
+    vuln: 0,
+    weak: 0,
+    poison: hasRelic(run, 'venom-sac') ? 3 : 0,
+    burn: 0,
+    intent: null,
+    moveIndex: run.rng.intBetween(0, def.moves.length - 1),
+    phase: 1,
+    flash: 0,
+  };
+  chooseIntent(run, enemy);
+  return enemy;
+}
+
+/** Pick the enemy's next move. Charge moves force the big hit after them. */
+export function chooseIntent(run, enemy) {
+  const def = ENEMY_BY_ID[enemy.defId];
+  if (enemy.intent && enemy.intent.kind === 'charge') {
+    const chargeAt = def.moves.findIndex((m) => m.kind === 'charge');
+    enemy.intent = { ...def.moves[(chargeAt + 1) % def.moves.length] };
+    return enemy.intent;
   }
-  function damageEnemy(run, combat, enemy, raw, events, ignoreVuln) {
-    let dmg = raw;
-    if (!ignoreVuln && enemy.st.vuln > 0) dmg = Math.floor(dmg * 1.5);
-    const blocked = Math.min(enemy.block, dmg);
-    enemy.block -= blocked;
-    const hpLoss = dmg - blocked;
-    enemy.hp -= hpLoss;
-    run.stats.damageDealt += hpLoss;
-    if (events) events.push({ t: 'hit', who: enemy, amount: hpLoss, blocked });
-    if (enemy.hp <= 0 && !enemy.counted) {
-      enemy.counted = true;
-      run.stats.kills += 1;
-      if (enemy.elite) run.stats.elites += 1;
-      if (events) events.push({ t: 'die', who: enemy });
-    }
-    checkBossPhase(run, combat, enemy, events);
-    return hpLoss;
-  }
-  function checkBossPhase(run, combat, enemy, events) {
-    if (!enemy.boss || enemy.hp <= 0) return;
+  enemy.moveIndex = (enemy.moveIndex + 1) % def.moves.length;
+  // Boss phases: below 66% / 33% HP it gains Strength and hits harder.
+  if (def.boss) {
     const frac = enemy.hp / enemy.maxHp;
-    const phase = frac <= 0.33 ? 3 : frac <= 0.66 ? 2 : 1;
+    const phase = frac > 0.66 ? 1 : frac > 0.33 ? 2 : 3;
     if (phase > enemy.phase) {
       enemy.phase = phase;
-      enemy.st.str += 3;
-      enemy.block += 25;
-      if (events) events.push({ t: 'phase', who: enemy, phase });
-      combat.log.push('The Ember Tyrant roars — phase ' + phase + '! (+3 Strength, +25 Block)');
+      enemy.str += 2;
+      pushLog(run, `The Ember Tyrant kindles — phase ${phase}! (+2 Strength)`);
     }
   }
-  function damagePlayer(run, combat, raw, events, source) {
-    const blocked = Math.min(combat.playerBlock, raw);
-    combat.playerBlock -= blocked;
-    const hpLoss = raw - blocked;
-    run.hp -= hpLoss;
-    run.stats.damageTaken += hpLoss;
-    if (events) events.push({ t: 'hit', who: 'player', amount: hpLoss, blocked });
-    if (source && combat.st.thorns > 0 && source.hp > 0) {
-      damageEnemy(run, combat, source, combat.st.thorns, events, true);
+  enemy.intent = { ...def.moves[enemy.moveIndex] };
+  return enemy.intent;
+}
+
+/** Damage the player will take from an intent, after Weak/Strength. */
+export function intentDamage(enemy) {
+  if (!enemy.intent || enemy.intent.kind !== 'attack') return 0;
+  let dmg = (enemy.intent.dmg || 0) + enemy.str;
+  if (enemy.weak > 0) dmg = Math.floor(dmg * 0.75);
+  return Math.max(0, dmg);
+}
+
+function pickEncounter(run, node) {
+  const act = actForFloor(node.floor);
+  if (node.type === 'boss') return ['ember-tyrant'];
+  if (node.type === 'elite') {
+    const elites = ENEMIES.filter((e) => e.elite && e.act <= act);
+    return [run.rng.pick(elites).id];
+  }
+  const pool = ENEMIES.filter((e) => !e.elite && !e.boss && e.act === act);
+  const count = node.floor <= 3 ? run.rng.pick([1, 1, 1, 2])
+    : act === 3 ? run.rng.pick([1, 2, 2, 3]) : run.rng.pick([1, 2, 2, 2]);
+  const picks = [];
+  for (let i = 0; i < count; i++) picks.push(run.rng.pick(pool).id);
+  return picks;
+}
+
+/** Enter a map node and set up whatever screen it leads to. */
+export function enterNode(run, node) {
+  run.currentNodeId = node.id;
+  run.visitedNodeIds.push(node.id);
+  run.floor = node.floor;
+  if (node.type === 'fight' || node.type === 'elite' || node.type === 'boss') {
+    startCombat(run, node);
+  } else if (node.type === 'shop') {
+    run.shop = generateShop(run);
+    run.screen = 'shop';
+  } else if (node.type === 'rest') {
+    run.screen = 'rest';
+  } else {
+    run.event = { ...run.rng.pick(MYSTERY_EVENTS), resolved: null };
+    run.screen = 'event';
+  }
+  return run;
+}
+
+export function startCombat(run, node) {
+  const drawPile = run.rng.shuffle(run.deck.map((c) => ({ ...c })));
+  run.combat = {
+    nodeType: node.type,
+    floor: node.floor,
+    turn: 0,
+    energy: 3,
+    maxEnergy: 3,
+    block: hasRelic(run, 'iron-bark') ? 8 : 0,
+    str: hasRelic(run, 'whetstone') ? 1 : 0,
+    dex: hasRelic(run, 'silk-slippers') ? 1 : 0,
+    thorns: hasRelic(run, 'thorn-crown') ? 3 : 0,
+    vuln: 0,
+    weak: 0,
+    barricade: false,
+    burnAura: 0,
+    strPerTurn: 0,
+    doubleTap: 0,
+    attacksThisCombat: 0,
+    firstAttackDone: false,
+    drawPile,
+    hand: [],
+    discardPile: [],
+    exhaustPile: [],
+    enemies: pickEncounter(run, node).map((id) => spawnEnemy(run, id)),
+    floaters: [],
+    banner: null,
+    over: false,
+  };
+  run.screen = 'combat';
+  pushLog(run, node.type === 'boss' ? 'The Ember Tyrant rises from the crown of the spire.'
+    : node.type === 'elite' ? 'An elite guardian bars the way!'
+    : 'Enemies approach through the ash.');
+  beginPlayerTurn(run, true);
+  return run.combat;
+}
+
+function pushLog(run, text) {
+  run.log.push(text);
+  if (run.log.length > 6) run.log.shift();
+}
+
+export function drawCards(run, count) {
+  const combat = run.combat;
+  for (let i = 0; i < count; i++) {
+    if (combat.hand.length >= HAND_LIMIT) break;
+    if (combat.drawPile.length === 0) {
+      if (combat.discardPile.length === 0) break;
+      combat.drawPile = run.rng.shuffle(combat.discardPile);
+      combat.discardPile = [];
+      pushLog(run, 'Discard pile shuffled into the draw pile.');
     }
-    return hpLoss;
+    combat.hand.push(combat.drawPile.pop());
   }
+}
 
-  function canPlay(run, combat, inst) {
-    const spec = cardSpec(inst);
-    return !spec.unplayable && spec.cost <= combat.energy && !combat.over;
+function beginPlayerTurn(run, firstTurn = false) {
+  const combat = run.combat;
+  combat.turn += 1;
+  if (!combat.barricade) combat.block = firstTurn ? combat.block : 0;
+  combat.energy = combat.maxEnergy;
+  if (firstTurn && hasRelic(run, 'lantern-heart')) combat.energy += 1;
+  if (combat.strPerTurn > 0 && !firstTurn) combat.str += combat.strPerTurn;
+  if (combat.burnAura > 0) {
+    for (const enemy of livingEnemies(run)) applyBurn(run, enemy, combat.burnAura);
   }
+  if (hasRelic(run, 'ember-core') && livingEnemies(run).length) {
+    applyBurn(run, run.rng.pick(livingEnemies(run)), 2);
+  }
+  drawCards(run, 5 + (firstTurn && hasRelic(run, 'hourglass') ? 1 : 0));
+  if (run.hp <= 0) return finishDefeat(run);
+  checkCombatEnd(run);
+}
 
-  function playCard(run, combat, handIndex, targetIndex) {
-    const events = [];
-    const inst = combat.hand[handIndex];
-    if (!inst || !canPlay(run, combat, inst)) return events;
-    const spec = cardSpec(inst);
-    combat.hand.splice(handIndex, 1);
-    combat.energy -= spec.cost;
-    run.stats.cardsPlayed += 1;
-    events.push({ t: 'play', card: inst });
-    const targets = spec.target === 'all' ? alive(combat)
-      : spec.target === 'enemy' ? [combat.enemies[targetIndex]].filter((e) => e && e.hp > 0)
-      : spec.target === 'random' ? [] : [];
-    if (spec.selfDmg) { run.hp -= spec.selfDmg; events.push({ t: 'hit', who: 'player', amount: spec.selfDmg, blocked: 0 }); }
-    if (spec.type === 'attack') {
-      combat.attacksThisTurn += 1;
-      combat.attacksTotal += 1;
-      let bonus = 0;
-      if (!combat.firstAttackDone && hasRelic(run, 'wardrum')) bonus += 6;
-      if (hasRelic(run, 'pennib') && combat.attacksTotal % 5 === 0) bonus += 12;
-      combat.firstAttackDone = true;
-      const hits = spec.hits || 1;
-      for (let h = 0; h < hits; h++) {
-        const pool = spec.target === 'random' ? (alive(combat).length ? [run.rng.pick(alive(combat))] : []) : targets;
-        for (const enemy of pool) {
-          if (enemy.hp <= 0) continue;
-          let dmg = (spec.dmg || 0) + combat.st.str + (h === 0 ? bonus : 0);
-          if (combat.st.weak > 0) dmg = Math.floor(dmg * 0.75);
-          const before = enemy.hp;
-          damageEnemy(run, combat, enemy, Math.max(0, dmg), events);
-          if (spec.healPerHit && before > enemy.hp) run.hp = Math.min(run.maxHp, run.hp + (before - Math.max(0, enemy.hp)));
-          if (spec.maxHpOnKill && before > 0 && enemy.hp <= 0) { run.maxHp += spec.maxHpOnKill; run.hp += spec.maxHpOnKill; events.push({ t: 'maxhp', amount: spec.maxHpOnKill }); }
-        }
+export function livingEnemies(run) {
+  return run.combat.enemies.filter((e) => e.hp > 0);
+}
+
+function addFloater(run, targetUid, text, kind) {
+  run.combat.floaters.push({ uid: nextUid(), targetUid, text, kind });
+  if (run.combat.floaters.length > 14) run.combat.floaters.shift();
+}
+
+function applyBurn(run, enemy, stacks) {
+  enemy.burn += stacks;
+  addFloater(run, enemy.uid, `Burn +${stacks}`, 'burn');
+}
+
+/** Deal damage to an enemy, honouring Block and Vulnerable. Returns HP lost. */
+export function damageEnemy(run, enemy, rawDamage, source = 'card') {
+  if (enemy.hp <= 0) return 0;
+  let dmg = rawDamage;
+  if (enemy.vuln > 0 && source === 'card') dmg = Math.floor(dmg * 1.5);
+  const blocked = Math.min(enemy.block, dmg);
+  enemy.block -= blocked;
+  const hpLost = dmg - blocked;
+  enemy.hp = Math.max(0, enemy.hp - hpLost);
+  enemy.flash += 1;
+  if (hpLost > 0) addFloater(run, enemy.uid, `-${hpLost}`, source === 'poison' ? 'poison' : source === 'burn' ? 'burn' : 'damage');
+  else if (blocked > 0) addFloater(run, enemy.uid, 'Blocked', 'block');
+  if (enemy.hp <= 0) {
+    run.kills += 1;
+    pushLog(run, `${enemy.name} crumbles to ash.`);
+    addFloater(run, enemy.uid, 'SLAIN', 'slain');
+  }
+  return hpLost;
+}
+
+/** Deal damage to the hero, honouring Block, Vulnerable and the Phoenix Feather. */
+export function damageHero(run, rawDamage) {
+  const combat = run.combat;
+  let dmg = rawDamage;
+  if (combat && combat.vuln > 0) dmg = Math.floor(dmg * 1.5);
+  const blocked = combat ? Math.min(combat.block, dmg) : 0;
+  if (combat) combat.block -= blocked;
+  const hpLost = dmg - blocked;
+  run.hp -= hpLost;
+  if (combat && hpLost > 0) addFloater(run, 'hero', `-${hpLost}`, 'hero-damage');
+  if (run.hp <= 0 && hasRelic(run, 'phoenix-feather') && !run.phoenixUsed) {
+    run.phoenixUsed = true;
+    run.hp = 15;
+    if (combat) combat.banner = 'Phoenix Feather! You rise from the ashes at 15 HP.';
+    pushLog(run, 'The Phoenix Feather burns — you refuse to die.');
+  }
+  return hpLost;
+}
+
+function healHero(run, amount) {
+  const healed = Math.min(run.maxHp - run.hp, amount);
+  run.hp += healed;
+  if (run.combat && healed > 0) addFloater(run, 'hero', `+${healed} HP`, 'heal');
+  return healed;
+}
+
+/**
+ * Play a card from hand. targetIndex picks the enemy for single-target
+ * cards. Returns { ok, reason } — the UI shakes the card when not ok.
+ */
+export function playCard(run, handIndex, targetIndex = 0) {
+  const combat = run.combat;
+  if (!combat || combat.over) return { ok: false, reason: 'no combat' };
+  const instance = combat.hand[handIndex];
+  if (!instance) return { ok: false, reason: 'no card' };
+  const cost = cardCost(instance);
+  if (cost > combat.energy) return { ok: false, reason: 'not enough energy' };
+  const def = cardDef(instance);
+  const living = livingEnemies(run);
+  let target = living[Math.min(targetIndex, living.length - 1)];
+  if (def.target === 'enemy' && !target) return { ok: false, reason: 'no target' };
+
+  combat.energy -= cost;
+  combat.hand.splice(handIndex, 1);
+  run.cardsPlayed += 1;
+  const fx = cardFx(instance);
+  const repeats = def.type === 'Attack' && combat.doubleTap > 0 ? 2 : 1;
+  if (repeats === 2) combat.doubleTap -= 1;
+
+  for (let r = 0; r < repeats; r++) {
+    applyCardEffects(run, instance, fx, target);
+    if (livingEnemies(run).length === 0) break;
+    if (target && target.hp <= 0) target = livingEnemies(run)[0];
+  }
+  if (def.type === 'Attack') {
+    combat.attacksThisCombat += 1;
+    if (!combat.firstAttackDone && hasRelic(run, 'ember-ring') && target && target.hp > 0) {
+      applyBurn(run, target, 3);
+    }
+    combat.firstAttackDone = true;
+  }
+  if (fx.exhaustSelf || def.type === 'Power') combat.exhaustPile.push(instance);
+  else combat.discardPile.push(instance);
+  pushLog(run, `Played ${def.name}${instance.upgraded ? '+' : ''}.`);
+  if (run.hp <= 0) finishDefeat(run);
+  else checkCombatEnd(run);
+  return { ok: true };
+}
+
+function applyCardEffects(run, instance, fx, target) {
+  const combat = run.combat;
+  const def = cardDef(instance);
+  if (fx.blockDouble) combat.block *= 2;
+  if (fx.block) {
+    combat.block += fx.block + combat.dex;
+    addFloater(run, 'hero', `+${fx.block + combat.dex} Block`, 'block');
+  }
+  if (fx.str) combat.str += fx.str;
+  if (fx.dex) combat.dex += fx.dex;
+  if (fx.thorns) combat.thorns += fx.thorns;
+  if (fx.barricade) combat.barricade = true;
+  if (fx.burnAura) combat.burnAura += fx.burnAura;
+  if (fx.strPerTurn) combat.strPerTurn += fx.strPerTurn;
+  if (fx.doubleTap) combat.doubleTap += fx.doubleTap;
+  if (fx.energy) combat.energy += fx.energy;
+  if (fx.heal) healHero(run, fx.heal);
+  if (fx.selfVuln) combat.vuln += fx.selfVuln;
+
+  const targets = fx.aoe || def.target === 'all' ? livingEnemies(run) : target ? [target] : [];
+  if (fx.dmg) {
+    let hits = fx.hits || 1;
+    if (fx.hitsPerBurn && target) hits = 1 + Math.min(fx.hitsPerBurn, target.burn);
+    for (const foe of targets) {
+      for (let h = 0; h < hits && foe.hp > 0; h++) {
+        let dmg = fx.dmg + combat.str;
+        if (combat.weak > 0) dmg = Math.floor(dmg * 0.75);
+        if (hasRelic(run, 'war-drum') && (combat.attacksThisCombat + 1) % 3 === 0 && h === 0) dmg += 6;
+        damageEnemy(run, foe, Math.max(0, dmg));
       }
-      if (combat.powers.rageBlock) gainBlock(run, combat, combat.powers.rageBlock, events);
-      if (combat.attacksThisTurn % 3 === 0) {
-        if (hasRelic(run, 'kunai')) combat.st.dex += 1;
-        if (hasRelic(run, 'shuriken')) combat.st.str += 1;
-      }
     }
-    for (const enemy of targets) {
-      if (spec.vuln) enemy.st.vuln += spec.vuln;
-      if (spec.weak) enemy.st.weak += spec.weak;
-      if (spec.poison) enemy.st.poison += spec.poison;
-      if (spec.enemyStr) enemy.st.str += spec.enemyStr;
-    }
-    if (spec.block) gainBlock(run, combat, spec.block, events);
-    if (spec.doubleBlock) { combat.playerBlock *= 2; events.push({ t: 'block', who: 'player', amount: combat.playerBlock }); }
-    if (spec.thorns) { combat.st.thorns += spec.thorns; if (spec.thornsTemp) combat.thornsTemp += spec.thorns; }
-    if (spec.str) { combat.st.str += spec.str; if (spec.strTemp) combat.strTempLoss += spec.strTemp; }
-    if (spec.dex) combat.st.dex += spec.dex;
-    if (spec.regen) combat.st.regen += spec.regen;
-    if (spec.doubleStr) combat.st.str *= 2;
-    if (spec.power) for (const k of Object.keys(spec.power)) combat.powers[k] = (combat.powers[k] || 0) + spec.power[k];
-    if (spec.heal) { run.hp = Math.min(run.maxHp, run.hp + spec.heal); events.push({ t: 'heal', amount: spec.heal }); }
-    if (spec.energy) combat.energy += spec.energy;
-    if (spec.exhaustHand) {
-      const kept = [];
-      let gained = 0;
-      for (const c of combat.hand) {
-        if (cardSpec(c).type !== 'attack') { combat.exhaustPile.push(c); gained += spec.exhaustHand; }
-        else kept.push(c);
-      }
-      combat.hand = kept;
-      if (gained) gainBlock(run, combat, gained, events);
-    }
-    if (spec.addBurn) combat.discard.push({ id: 'burn', up: false });
-    if (spec.draw && !combat.noDraw) drawCards(run, combat, spec.draw, events);
-    if (spec.noDraw) combat.noDraw = true;
-    if (spec.exhaust || spec.type === 'power') combat.exhaustPile.push(inst);
-    else combat.discard.push(inst);
-    combat.log.push('Played ' + spec.name + (inst.up ? '+' : ''));
-    finishCheck(run, combat, events);
-    return events;
   }
+  for (const foe of targets) {
+    if (foe.hp <= 0) continue;
+    if (fx.vuln) { foe.vuln += fx.vuln; addFloater(run, foe.uid, `Vuln +${fx.vuln}`, 'debuff'); }
+    if (fx.weak) { foe.weak += fx.weak; addFloater(run, foe.uid, `Weak +${fx.weak}`, 'debuff'); }
+    if (fx.poison) { foe.poison += fx.poison; addFloater(run, foe.uid, `Poison +${fx.poison}`, 'poison'); }
+    if (fx.burn) applyBurn(run, foe, fx.burn);
+    if (fx.poisonDouble) foe.poison *= fx.poisonDouble;
+  }
+  if (fx.vulnAll) for (const foe of livingEnemies(run)) foe.vuln += fx.vulnAll;
+  if (fx.weakAll) for (const foe of livingEnemies(run)) foe.weak += fx.weakAll;
+  if (fx.burnAll) for (const foe of livingEnemies(run)) applyBurn(run, foe, fx.burnAll);
+  if (fx.draw) drawCards(run, fx.draw);
+}
 
-  function usePotion(run, combat, slot, targetIndex) {
-    const events = [];
-    const id = run.potions[slot];
-    if (!id) return events;
-    const spec = EF.POTION_BY_ID[id];
-    if (!combat && !spec.heal) return events;
-    run.potions[slot] = null;
-    events.push({ t: 'potion', potion: spec });
-    if (spec.heal) run.hp = Math.min(run.maxHp, run.hp + spec.heal);
-    if (combat) {
-      if (spec.dmg) { const e = combat.enemies[targetIndex]; if (e && e.hp > 0) damageEnemy(run, combat, e, spec.dmg, events); }
-      if (spec.poison) { const e = combat.enemies[targetIndex]; if (e && e.hp > 0) e.st.poison += spec.poison; }
-      if (spec.block) gainBlock(run, combat, spec.block, events);
-      if (spec.energy) combat.energy += spec.energy;
-      if (spec.str) combat.st.str += spec.str;
-      finishCheck(run, combat, events);
-    }
-    return events;
-  }
+/** Use a potion from the belt. Potions are free actions. */
+export function usePotion(run, potionIndex, targetIndex = 0) {
+  const combat = run.combat;
+  if (!combat || combat.over) return { ok: false };
+  const potionId = run.potions[potionIndex];
+  if (!potionId) return { ok: false };
+  const potion = POTIONS.find((p) => p.id === potionId);
+  const target = livingEnemies(run)[targetIndex] || livingEnemies(run)[0];
+  const fx = potion.fx;
+  if (fx.dmg && target) damageEnemy(run, target, fx.dmg, 'potion');
+  if (fx.poison && target) target.poison += fx.poison;
+  if (fx.block) combat.block += fx.block;
+  if (fx.energy) combat.energy += fx.energy;
+  if (fx.str) combat.str += fx.str;
+  if (fx.heal) healHero(run, fx.heal);
+  run.potions.splice(potionIndex, 1);
+  pushLog(run, `Used ${potion.name}.`);
+  checkCombatEnd(run);
+  return { ok: true };
+}
 
-  function endTurn(run, combat) {
-    const events = [];
-    // hand burns / doubts, then discard (ethereal exhausts)
-    for (const inst of combat.hand) {
-      const spec = cardSpec(inst);
-      if (spec.endTurnDmg) { run.hp -= spec.endTurnDmg; events.push({ t: 'hit', who: 'player', amount: spec.endTurnDmg, blocked: 0 }); }
-      if (spec.endTurnWeak) combat.st.weak += spec.endTurnWeak;
-      if (spec.ethereal) combat.exhaustPile.push(inst); else combat.discard.push(inst);
-    }
-    combat.hand = [];
-    if (hasRelic(run, 'orichalcum') && combat.playerBlock === 0) gainBlock(run, combat, 6, events);
-    if (combat.strTempLoss) { combat.st.str -= combat.strTempLoss; combat.strTempLoss = 0; }
-    if (combat.thornsTemp) { combat.st.thorns -= combat.thornsTemp; combat.thornsTemp = 0; }
-    decay(combat.st);
-    if (run.hp <= 0) { combat.over = true; combat.won = false; return events; }
-    // enemies act
-    for (const enemy of combat.enemies) {
-      if (enemy.hp <= 0) continue;
-      if (enemy.st.poison > 0) {
-        damageEnemy(run, combat, enemy, enemy.st.poison, events, true);
-        enemy.st.poison -= 1;
-        if (enemy.hp <= 0) continue;
-      }
-      if (enemy.st.regen > 0) { enemy.hp = Math.min(enemy.maxHp, enemy.hp + enemy.st.regen); enemy.st.regen -= 1; }
-      if (enemy.st.ritual) enemy.st.str += enemy.st.ritual;
-      enemy.block = 0;
-      const move = enemy.intent;
-      events.push({ t: 'enemyMove', who: enemy, move });
-      combat.log.push(enemy.name + ': ' + move.label);
-      if (move.kind === 'attack') {
-        const hits = move.hits || 1;
-        for (let h = 0; h < hits && run.hp > 0; h++) {
-          let dmg = Math.round(move.dmg * enemy.dmgMul) + enemy.st.str;
-          if (enemy.st.weak > 0) dmg = Math.floor(dmg * 0.75);
-          if (combat.st.vuln > 0) dmg = Math.floor(dmg * 1.5);
-          damagePlayer(run, combat, Math.max(0, dmg), events, enemy);
-        }
-      } else if (move.kind === 'block') {
-        enemy.block += move.block;
-      } else if (move.kind === 'buff') {
-        if (move.str) enemy.st.str += move.str;
-        if (move.thorns) enemy.st.thorns += move.thorns;
-        if (move.regen) enemy.st.regen += move.regen;
-        if (move.block) enemy.block += move.block;
-      } else if (move.kind === 'debuff') {
-        if (move.weak) combat.st.weak += move.weak;
-        if (move.vuln) combat.st.vuln += move.vuln;
-        if (move.frail) combat.st.frail += move.frail;
-      } else if (move.kind === 'curse') {
-        combat.discard.push({ id: move.card, up: false });
-      } else if (move.kind === 'ritual') {
-        enemy.st.ritual += move.strPerTurn;
-      } else if (move.kind === 'charge') {
-        enemy.charged = true;
-      } else if (move.kind === 'summon') {
-        if (alive(combat).length < 3) {
-          const imp = spawnEnemy(run, move.summon, combat.node.floor);
-          combat.enemies.push(imp);
-          chooseIntent(run, combat, imp);
-          events.push({ t: 'summon', who: imp });
-        }
-      }
-      decay(enemy.st);
-      chooseIntent(run, combat, enemy);
-      if (run.hp <= 0) break;
-    }
-    if (finishCheck(run, combat, events)) return events;
-    if (run.hp <= 0) { combat.over = true; combat.won = false; return events; }
-    beginPlayerTurn(run, combat, false);
-    return events;
-  }
-  function decay(st) {
-    for (const k of ['weak', 'vuln', 'frail']) if (st[k] > 0) st[k] -= 1;
-  }
-  function finishCheck(run, combat, events) {
-    if (combat.over) return true;
-    if (run.hp <= 0) { combat.over = true; combat.won = false; events.push({ t: 'defeat' }); return true; }
-    if (!alive(combat).length) { combat.over = true; combat.won = true; events.push({ t: 'victory' }); return true; }
-    return false;
-  }
+/** End the player turn: discard hand, tick damage-over-time, enemies act. */
+export function endTurn(run) {
+  const combat = run.combat;
+  if (!combat || combat.over) return;
+  combat.discardPile.push(...combat.hand);
+  combat.hand = [];
 
-  // ---------- rewards / shop / rest ----------
-  function combatRewards(run, node) {
-    const base = node.type === 'boss' ? 120 : node.type === 'elite' ? run.rng.range(35, 55) : run.rng.range(12, 26);
-    let gold = Math.round(base * (hasRelic(run, 'goldidol') ? 1.3 : 1));
-    run.gold += gold;
-    run.stats.goldEarned += gold;
-    run.hp = Math.min(run.maxHp, run.hp + 4); // the Ashwarden catches their breath
-    if (hasRelic(run, 'meat') && run.hp <= run.maxHp / 2) run.hp = Math.min(run.maxHp, run.hp + 12);
-    const choices = rollCardChoices(run, hasRelic(run, 'wheel') ? 4 : 3, node.type === 'elite' ? 14 : node.type === 'boss' ? 40 : 0);
-    let relic = null;
-    if (node.type === 'elite' || node.type === 'boss') relic = randomRelic(run);
-    let potion = null;
-    if (run.rng.chance(0.4)) potion = run.rng.pick(EF.POTIONS).id;
-    return { gold, choices, relic, potion };
-  }
-  function genShop(run) {
-    const cards = rollCardChoices(run, 5, 8).map((id) => ({
-      id, price: Math.round(({ common: 50, uncommon: 80, rare: 150 }[EF.CARD_BY_ID[id].rarity] || 50) * run.rng.range(90, 115) / 100),
-    }));
-    const relics = [];
-    let guard = 0;
-    while (relics.length < 2 && guard++ < 50) {
-      const id = randomRelic(run);
-      if (id && !relics.some((r) => r.id === id)) relics.push({ id, price: run.rng.range(140, 190) });
+  for (const enemy of livingEnemies(run)) {
+    if (enemy.poison > 0) {
+      damageEnemy(run, enemy, enemy.poison, 'poison');
+      enemy.poison = Math.max(0, enemy.poison - 1);
     }
-    return { cards, relics, removePrice: 75, healPrice: 40, healAmount: 25 };
+    if (enemy.hp > 0 && enemy.burn > 0) damageEnemy(run, enemy, enemy.burn, 'burn');
   }
-  function restHeal(run) {
-    const amount = Math.floor(run.maxHp * 0.35);
-    run.hp = Math.min(run.maxHp, run.hp + amount);
-    return amount;
-  }
-  function score(run, won) {
-    return Math.max(0, Math.round(
-      (run.floor + 1) * 120 + run.stats.kills * 25 + run.stats.elites * 150 +
-      run.gold + run.deck.length * 8 + run.relics.length * 60 +
-      (won ? 1500 + run.hp * 10 : 0) + run.heat * 400));
-  }
+  if (checkCombatEnd(run)) return;
 
-  EF.FLOORS = FLOORS;
-  EF.cardSpec = cardSpec;
-  EF.actOf = actOf;
-  EF.newRun = newRun;
-  EF.nodeById = nodeById;
-  EF.reachableNodes = reachableNodes;
-  EF.hasRelic = hasRelic;
-  EF.gainRelic = gainRelic;
-  EF.randomRelic = randomRelic;
-  EF.addCardToDeck = addCardToDeck;
-  EF.rollCardChoices = rollCardChoices;
-  EF.startCombat = startCombat;
-  EF.intentDamage = intentDamage;
-  EF.canPlay = canPlay;
-  EF.playCard = playCard;
-  EF.usePotion = usePotion;
-  EF.endTurn = endTurn;
-  EF.alive = alive;
-  EF.combatRewards = combatRewards;
-  EF.genShop = genShop;
-  EF.restHeal = restHeal;
-  EF.score = score;
-})();
+  for (const enemy of livingEnemies(run)) {
+    enemy.block = 0;
+    performIntent(run, enemy);
+    if (run.hp <= 0) return finishDefeat(run);
+    if (enemy.hp > 0) chooseIntent(run, enemy);
+    // Status durations tick down after the enemy has acted.
+    enemy.vuln = Math.max(0, enemy.vuln - 1);
+    enemy.weak = Math.max(0, enemy.weak - 1);
+  }
+  combat.vuln = Math.max(0, combat.vuln - 1);
+  combat.weak = Math.max(0, combat.weak - 1);
+  if (checkCombatEnd(run)) return;
+  beginPlayerTurn(run);
+}
+
+function performIntent(run, enemy) {
+  const combat = run.combat;
+  const intent = enemy.intent;
+  if (!intent) return;
+  if (intent.kind === 'attack') {
+    const hits = intent.hits || 1;
+    for (let h = 0; h < hits; h++) {
+      damageHero(run, intentDamage(enemy));
+      if (combat.thorns > 0 && enemy.hp > 0) damageEnemy(run, enemy, combat.thorns, 'thorns');
+      if (run.hp <= 0) return;
+    }
+    if (intent.weak) combat.weak += intent.weak;
+    pushLog(run, `${enemy.name} uses ${intent.label}.`);
+  } else if (intent.kind === 'guard') {
+    enemy.block += intent.block || 0;
+    pushLog(run, `${enemy.name} guards (+${intent.block} Block).`);
+  } else if (intent.kind === 'buff') {
+    enemy.str += intent.str || 0;
+    if (intent.heal) enemy.hp = Math.min(enemy.maxHp, enemy.hp + intent.heal);
+    pushLog(run, `${enemy.name}: ${intent.label} (+${intent.str || 0} Strength).`);
+  } else if (intent.kind === 'debuff') {
+    combat.weak += intent.weak || 0;
+    combat.vuln += intent.vuln || 0;
+    pushLog(run, `${enemy.name}: ${intent.label}.`);
+  } else if (intent.kind === 'charge') {
+    combat.banner = `${enemy.name} is charging a devastating blow!`;
+    pushLog(run, `${enemy.name} winds up…`);
+  }
+}
+
+function checkCombatEnd(run) {
+  const combat = run.combat;
+  if (!combat || combat.over) return true;
+  if (run.hp <= 0) { finishDefeat(run); return true; }
+  if (livingEnemies(run).length > 0) return false;
+  combat.over = true;
+  if (combat.nodeType === 'boss') {
+    run.screen = 'victory';
+    return true;
+  }
+  if (hasRelic(run, 'blood-vial')) healHero(run, 3);
+  run.reward = rollReward(run, combat.nodeType);
+  run.screen = 'reward';
+  return true;
+}
+
+function finishDefeat(run) {
+  if (run.combat) run.combat.over = true;
+  run.screen = 'defeat';
+}
+
+// ------------------------------------------------------------------ rewards
+
+export function rollCardChoices(run, count = 3, rareBoost = 0) {
+  const choices = [];
+  const used = new Set();
+  while (choices.length < count) {
+    const rarity = run.rng.pickWeighted([
+      ['Common', 55], ['Uncommon', 35], ['Rare', 10 + rareBoost],
+    ]);
+    const pool = CARDS.filter((c) => c.rarity === rarity && !used.has(c.id));
+    if (!pool.length) continue;
+    const picked = run.rng.pick(pool);
+    used.add(picked.id);
+    choices.push(makeCardInstance(picked.id));
+  }
+  return choices;
+}
+
+function rollReward(run, nodeType) {
+  let gold = nodeType === 'elite' ? run.rng.intBetween(65, 95) : run.rng.intBetween(18, 38);
+  if (hasRelic(run, 'coin-purse')) gold = Math.round(gold * 1.25);
+  const reward = {
+    gold,
+    cards: rollCardChoices(run, 3, nodeType === 'elite' ? 25 : 0),
+    relic: null,
+    potion: null,
+    nodeType,
+  };
+  if (nodeType === 'elite') {
+    const unowned = RELICS.filter((r) => !run.relics.includes(r.id));
+    if (unowned.length) reward.relic = run.rng.pick(unowned).id;
+    if (hasRelic(run, 'soul-candle')) reward.potion = run.rng.pick(POTIONS).id;
+  }
+  if (!reward.potion && run.rng.chance(0.35)) reward.potion = run.rng.pick(POTIONS).id;
+  return reward;
+}
+
+/** Claim the reward screen: optionally take one of the offered cards. */
+export function claimReward(run, cardIndex = -1) {
+  const reward = run.reward;
+  if (!reward) return;
+  run.gold += reward.gold;
+  if (reward.relic && !run.relics.includes(reward.relic)) run.relics.push(reward.relic);
+  if (reward.potion && run.potions.length < 3) run.potions.push(reward.potion);
+  if (cardIndex >= 0 && reward.cards[cardIndex]) run.deck.push(reward.cards[cardIndex]);
+  run.reward = null;
+  run.combat = null;
+  run.screen = 'map';
+}
+
+// ------------------------------------------------------------- shop / rest
+
+export function generateShop(run) {
+  const discount = hasRelic(run, 'brass-key') ? 0.8 : 1;
+  const price = (base) => Math.round(base * discount);
+  const cards = rollCardChoices(run, 5, 10).map((instance) => ({
+    instance,
+    price: price({ Common: 48, Uncommon: 82, Rare: 145 }[cardDef(instance).rarity]),
+    sold: false,
+  }));
+  const unowned = RELICS.filter((r) => !run.relics.includes(r.id));
+  const relics = run.rng.sample(unowned, 2).map((r) => ({ id: r.id, price: price(160), sold: false }));
+  const potions = run.rng.sample(POTIONS, 2).map((p) => ({ id: p.id, price: price(52), sold: false }));
+  return { cards, relics, potions, removalPrice: price(75), removalUsed: false };
+}
+
+export function buyShopItem(run, kind, index) {
+  const shop = run.shop;
+  const item = shop[kind][index];
+  if (!item || item.sold || run.gold < item.price) return false;
+  if (kind === 'potions' && run.potions.length >= 3) return false;
+  run.gold -= item.price;
+  item.sold = true;
+  if (kind === 'cards') run.deck.push(item.instance);
+  if (kind === 'relics') run.relics.push(item.id);
+  if (kind === 'potions') run.potions.push(item.id);
+  return true;
+}
+
+/** Remove a deck card at the shop (once per shop). */
+export function removeCardAtShop(run, deckIndex) {
+  const shop = run.shop;
+  if (shop.removalUsed || run.gold < shop.removalPrice || run.deck.length <= 5) return false;
+  run.gold -= shop.removalPrice;
+  shop.removalUsed = true;
+  run.deck.splice(deckIndex, 1);
+  return true;
+}
+
+export function restHeal(run) {
+  const amount = Math.round(run.maxHp * 0.3) + (hasRelic(run, 'moon-pearl') ? 12 : 0);
+  healHero(run, amount);
+  run.screen = 'map';
+  return amount;
+}
+
+export function restUpgrade(run, deckIndex) {
+  const instance = run.deck[deckIndex];
+  if (!instance || instance.upgraded) return false;
+  instance.upgraded = true;
+  run.screen = 'map';
+  return true;
+}
+
+/** Resolve a mystery event choice; returns a short outcome line. */
+export function resolveEvent(run, choiceIndex) {
+  const event = run.event;
+  const choice = event.choices[choiceIndex];
+  if (!choice) return '';
+  let outcome = 'You move on through the ash.';
+  switch (choice.effect) {
+    case 'buy-relic': {
+      if (run.gold < 40) { outcome = 'You cannot afford the offering.'; break; }
+      run.gold -= 40;
+      const unowned = RELICS.filter((r) => !run.relics.includes(r.id));
+      if (unowned.length) {
+        const relic = run.rng.pick(unowned);
+        run.relics.push(relic.id);
+        outcome = `The flame gifts you the ${relic.name}.`;
+      } else outcome = 'The flame bows, but has nothing left to give.';
+      break;
+    }
+    case 'heal': healHero(run, 18); outcome = 'Warmth spreads through your chest. +18 HP.'; break;
+    case 'heal-big': healHero(run, 24); outcome = 'The silver water knits your wounds. +24 HP.'; break;
+    case 'gold-hurt':
+      run.gold += 70; run.hp = Math.max(1, run.hp - 6);
+      outcome = 'A jeweled chalice! +70 gold, but the water bites. -6 HP.';
+      break;
+    case 'upgrade': {
+      const candidates = run.deck.filter((c) => !c.upgraded);
+      if (candidates.length) {
+        const picked = run.rng.pick(candidates);
+        picked.upgraded = true;
+        outcome = `The forge reforges your ${cardDef(picked).name}+.`;
+      } else outcome = 'Every card already gleams.';
+      break;
+    }
+    case 'gold': run.gold += 55; outcome = 'Fine tools, sold later. +55 gold.'; break;
+    case 'gamble':
+      if (run.gold < 50) { outcome = 'You have nothing to wager.'; break; }
+      if (run.rng.chance(0.5)) { run.gold += 50; outcome = 'The bones favor you! +50 gold.'; }
+      else { run.gold -= 50; outcome = 'The gambler grins. -50 gold.'; }
+      break;
+    default: break;
+  }
+  event.resolved = outcome;
+  return outcome;
+}
+
+export function leaveToMap(run) {
+  run.shop = null;
+  run.event = null;
+  run.combat = null;
+  run.screen = 'map';
+}
