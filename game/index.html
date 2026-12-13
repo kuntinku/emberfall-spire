@@ -1,15 +1,724 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>EMBERFALL SPIRE — a roguelike deckbuilder</title>
-<meta name="description" content="Climb 15 floors, build a burning deck, and slay the Ember Tyrant. A complete roguelike deckbuilder in the browser: branching map, telegraphed enemy intents, relics, potions, elites and a 3-phase boss."/>
-<link rel="stylesheet" href="style.css"/>
-</head>
-<body>
-<main id="stage" aria-label="Emberfall Spire game"></main>
-<noscript>Emberfall Spire needs JavaScript enabled to climb.</noscript>
-<script type="module" src="src/main.js"></script>
-</body>
-</html>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;user-select:none}
+html,body{height:100%;overflow:hidden;background:#1b1030;font-family:Georgia,'Times New Roman',serif;color:#fff7e6}
+#wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:radial-gradient(1200px 700px at 50% 30%,#3a1c5e,#150a28 75%)}
+#stage{position:relative;width:1280px;height:720px;flex:none;overflow:hidden;border-radius:10px;box-shadow:0 30px 90px rgba(0,0,0,.65),0 0 0 2px rgba(255,205,120,.35);transform-origin:center center;background:#87c7e8}
+#bg{position:absolute;inset:0;transition:transform .35s ease-out}
+#bg svg{width:100%;height:100%;display:block}
+#embers{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.ember{position:absolute;border-radius:50%;background:radial-gradient(circle,#fff3b0,#ff9d3c 60%,transparent 72%);animation:rise linear infinite;opacity:0}
+@keyframes rise{0%{transform:translate(0,20px) scale(.7);opacity:0}12%{opacity:.95}70%{opacity:.7}100%{transform:translate(46px,-560px) scale(1.15);opacity:0}}
+#vignette{position:absolute;inset:0;pointer-events:none;background:radial-gradient(115% 90% at 50% 42%,transparent 58%,rgba(24,6,44,.42));z-index:40}
+.shake{animation:shake .45s}
+@keyframes shake{0%,100%{transform:translate(0,0)}18%{transform:translate(-9px,4px)}38%{transform:translate(8px,-5px)}58%{transform:translate(-6px,-3px)}78%{transform:translate(5px,3px)}}
+.screen{position:absolute;inset:0;z-index:10;display:none}
+.screen.on{display:block}
+/* ---------- top bar ---------- */
+#topbar{position:absolute;top:0;left:0;right:0;height:52px;z-index:60;display:none;align-items:center;gap:14px;padding:0 18px;background:linear-gradient(180deg,rgba(38,16,66,.92),rgba(38,16,66,.78));border-bottom:2px solid rgba(255,205,120,.55);font-size:17px}
+#topbar.on{display:flex}
+.tb{display:flex;align-items:center;gap:6px;font-weight:bold;text-shadow:0 2px 4px #000}
+.tb small{font-size:11px;letter-spacing:1.5px;color:#ffd98a;font-weight:normal}
+#tbRelics{margin-left:auto;display:flex;gap:5px}
+.relicIcon{width:34px;height:34px;border-radius:9px;background:linear-gradient(160deg,#fff2cf,#f2b04e);border:2px solid #8a5a12;display:flex;align-items:center;justify-content:center;font-size:18px;cursor:help;box-shadow:0 3px 8px rgba(0,0,0,.4)}
+/* ---------- shared ---------- */
+.btn{font-family:inherit;cursor:pointer;border:2px solid #ffe1a0;background:linear-gradient(180deg,#ffb340,#e86a17);color:#fff8ea;font-weight:bold;letter-spacing:1px;border-radius:12px;padding:13px 34px;font-size:20px;text-shadow:0 2px 3px rgba(90,30,0,.6);box-shadow:0 6px 0 #9c3d05,0 12px 24px rgba(0,0,0,.45);transition:transform .12s,filter .12s}
+.btn:hover{transform:translateY(-2px) scale(1.03);filter:brightness(1.1)}
+.btn:active{transform:translateY(3px);box-shadow:0 2px 0 #9c3d05}
+.btn.alt{background:linear-gradient(180deg,#5ec8d8,#2477a8);box-shadow:0 6px 0 #144a6e,0 12px 24px rgba(0,0,0,.45)}
+.btn.small{font-size:16px;padding:9px 22px}
+.panel{background:linear-gradient(165deg,rgba(52,26,88,.94),rgba(30,14,56,.96));border:2px solid rgba(255,205,120,.7);border-radius:18px;box-shadow:0 24px 60px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.25)}
+h1.gameTitle{font-size:104px;letter-spacing:6px;line-height:.95;text-align:center;background:linear-gradient(180deg,#fffbe8 8%,#ffd76a 42%,#ff8a2a 72%,#d63c14);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 4px 0 rgba(96,26,0,.85)) drop-shadow(0 14px 26px rgba(0,0,0,.55))}
+.subtitle{text-align:center;font-size:21px;letter-spacing:5px;color:#fff3d0;text-shadow:0 2px 8px rgba(60,10,60,.8)}
+/* ---------- title ---------- */
+#scrTitle .heroArt{position:absolute;left:88px;bottom:92px;width:300px;filter:drop-shadow(0 18px 22px rgba(20,0,40,.55));animation:bob 3.2s ease-in-out infinite}
+#scrTitle .bossArt{position:absolute;right:64px;bottom:96px;width:330px;filter:drop-shadow(0 18px 26px rgba(20,0,40,.6));animation:bob 3.8s ease-in-out infinite reverse}
+@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-13px)}}
+#titleBox{position:absolute;top:52px;left:0;right:0;text-align:center;z-index:5}
+#titleBtns{position:absolute;top:430px;left:0;right:0;display:flex;flex-direction:column;align-items:center;gap:14px;z-index:6}
+.diffRow{display:flex;gap:10px}
+.diff{cursor:pointer;padding:8px 18px;border-radius:999px;border:2px solid rgba(255,225,160,.75);background:rgba(38,16,66,.72);font-size:15px;font-weight:bold;letter-spacing:1px}
+.diff.sel{background:linear-gradient(180deg,#ffd76a,#ff8a2a);color:#4a1c00;border-color:#fff3cf}
+#howto{position:absolute;left:50%;top:96px;transform:translateX(-50%);width:760px;padding:30px 40px;z-index:20;display:none}
+#howto.on{display:block}
+#howto h2{color:#ffd76a;letter-spacing:3px;margin-bottom:14px;text-align:center}
+#howto p{font-size:17px;line-height:1.55;margin-bottom:10px}
+#howto b{color:#ffd76a}
+/* ---------- map ---------- */
+#mapTitle{position:absolute;top:62px;left:0;right:0;text-align:center;font-size:30px;letter-spacing:4px;color:#fff3d0;text-shadow:0 3px 10px rgba(40,0,60,.85);z-index:5}
+#mapBox{position:absolute;left:230px;top:104px;width:820px;height:600px}
+#mapSvg{position:absolute;inset:0;width:100%;height:100%}
+.mnode{position:absolute;width:52px;height:52px;margin:-26px 0 0 -26px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:25px;background:radial-gradient(circle at 35% 30%,#fff6da,#f0c268 62%,#b57e24);border:3px solid #6e4710;box-shadow:0 6px 14px rgba(20,0,40,.5);z-index:3;color:#4a2a00}
+.mnode.done{filter:grayscale(.85) brightness(.75)}
+.mnode.avail{cursor:pointer;animation:pulse 1.25s ease-in-out infinite;border-color:#fff3cf}
+.mnode.avail:hover{transform:scale(1.22)}
+.mnode.boss{width:74px;height:74px;margin:-37px 0 0 -37px;font-size:38px;background:radial-gradient(circle at 35% 30%,#ffe9c9,#ff7a3c 58%,#a81e10);border-color:#5e0d06}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(255,215,106,.85),0 6px 14px rgba(20,0,40,.5)}55%{box-shadow:0 0 0 15px rgba(255,215,106,0),0 6px 14px rgba(20,0,40,.5)}}
+#mapLegend{position:absolute;right:26px;top:118px;width:168px;padding:14px 16px;font-size:14.5px;line-height:2;z-index:5}
+#mapLegend b{color:#ffd76a;letter-spacing:2px}
+#mapHint{position:absolute;left:26px;top:118px;width:180px;padding:14px 16px;font-size:14.5px;line-height:1.55;z-index:5}
+#mapHint b{color:#ffd76a}
+/* ---------- combat ---------- */
+#combatBanner{position:absolute;top:64px;left:50%;transform:translateX(-50%);padding:7px 30px;border-radius:999px;background:rgba(38,16,66,.82);border:2px solid rgba(255,205,120,.65);font-size:19px;letter-spacing:3px;font-weight:bold;z-index:8;white-space:nowrap;text-shadow:0 2px 4px #000}
+#turnTag{position:absolute;top:112px;left:50%;transform:translateX(-50%);font-size:15px;letter-spacing:3px;color:#fff3d0;text-shadow:0 2px 6px rgba(40,0,60,.9);z-index:8}
+.fighter{position:absolute;width:230px;text-align:center;z-index:6;transition:transform .18s}
+.fighter .art{margin:0 auto;filter:drop-shadow(0 14px 16px rgba(20,0,40,.5))}
+.fighter .art svg{width:100%;display:block}
+.fighter.idle .art{animation:bob 3s ease-in-out infinite}
+.fighter.lunge{transform:translateX(-64px) scale(1.05)}
+.fighter.lungeR{transform:translateX(64px) scale(1.05)}
+.fighter.hit .art{animation:hitFlash .38s}
+@keyframes hitFlash{0%{filter:brightness(2.6) saturate(.2) drop-shadow(0 0 22px #ff5a3c)}100%{filter:drop-shadow(0 14px 16px rgba(20,0,40,.5))}}
+.fighter.dead{transition:all .8s;opacity:0;transform:translateY(26px) scale(.82);filter:blur(3px)}
+.plate{margin:2px auto 0;width:234px;background:linear-gradient(180deg,rgba(38,16,66,.9),rgba(24,10,46,.92));border:2px solid rgba(255,205,120,.65);border-radius:12px;padding:6px 10px 8px;box-shadow:0 8px 18px rgba(0,0,0,.45)}
+.plate .nm{font-size:15.5px;font-weight:bold;letter-spacing:.6px;white-space:nowrap;overflow:hidden}
+.hpbar{height:17px;border-radius:9px;background:#3a0d18;border:1.5px solid rgba(255,255,255,.5);overflow:hidden;position:relative;margin-top:4px}
+.hpfill{height:100%;background:linear-gradient(180deg,#ff9a8a,#e62e3c 55%,#a80f22);transition:width .5s ease}
+.hpfill.hero{background:linear-gradient(180deg,#a8f0a0,#35b84e 55%,#177a30)}
+.hptext{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:bold;text-shadow:0 1px 3px #000}
+.chips{display:flex;gap:4px;justify-content:center;flex-wrap:wrap;margin-top:5px;min-height:0}
+.chip{font-size:12px;font-weight:bold;padding:2px 8px;border-radius:999px;background:#5a3a8c;border:1.5px solid rgba(255,255,255,.55);text-shadow:0 1px 2px #000}
+.chip.block{background:#2477a8}.chip.bad{background:#a81e3c}.chip.good{background:#c26a10}
+.intent{position:absolute;left:50%;top:-58px;transform:translateX(-50%);display:flex;align-items:center;gap:7px;padding:7px 16px;border-radius:999px;font-size:19px;font-weight:bold;letter-spacing:.5px;white-space:nowrap;border:2.5px solid #fff3cf;box-shadow:0 8px 20px rgba(0,0,0,.5);z-index:9;text-shadow:0 2px 3px rgba(0,0,0,.55);animation:intentBob 1.6s ease-in-out infinite}
+.intent.atk{background:linear-gradient(180deg,#ff7a4d,#c81e12)}
+.intent.def{background:linear-gradient(180deg,#5ec8d8,#1c5f96)}
+.intent.buf{background:linear-gradient(180deg,#c98aff,#6a2fb8)}
+.intent.deb{background:linear-gradient(180deg,#9be15d,#3f7d16)}
+@keyframes intentBob{0%,100%{transform:translateX(-50%) translateY(0)}50%{transform:translateX(-50%) translateY(-5px)}}
+.targetable{cursor:pointer}
+.targetable .art{outline:3px dashed rgba(255,215,106,.0);outline-offset:6px;border-radius:24px}
+.targetable:hover .art{outline-color:#ffd76a}
+#hand{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);display:flex;justify-content:center;align-items:flex-end;z-index:20;height:212px}
+.card{position:relative;width:146px;height:198px;flex:none;border-radius:14px;padding:8px 9px;cursor:pointer;color:#2c1608;background:linear-gradient(170deg,#fff8e2,#f6ddae 70%,#ecc887);border:3px solid #8a5a12;box-shadow:0 10px 22px rgba(15,0,35,.55),inset 0 0 0 2px rgba(255,255,255,.65);transition:transform .16s ease,box-shadow .16s,filter .16s;margin:0 -7px}
+.card:hover{transform:translateY(-34px) scale(1.09) rotate(0deg)!important;z-index:30;box-shadow:0 26px 40px rgba(15,0,35,.65),0 0 0 3px #ffd76a}
+.card.unaffordable{filter:grayscale(.75) brightness(.82)}
+.card.selected{transform:translateY(-40px) scale(1.1)!important;box-shadow:0 26px 40px rgba(15,0,35,.65),0 0 0 4px #ff8a2a;z-index:31}
+.card .cost{position:absolute;top:-11px;left:-11px;width:38px;height:38px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#bff3ff,#2aa8d8 60%,#146a96);border:2.5px solid #eaf9ff;color:#fff;font-size:20px;font-weight:bold;display:flex;align-items:center;justify-content:center;text-shadow:0 2px 3px rgba(0,40,70,.8);box-shadow:0 4px 10px rgba(0,0,0,.45);z-index:2}
+.card .cname{font-size:15.5px;font-weight:bold;text-align:center;line-height:1.12;min-height:35px;display:flex;align-items:center;justify-content:center;padding:0 8px}
+.card .cart{height:62px;margin:3px 2px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:40px;border:2px solid rgba(90,50,0,.45);text-shadow:0 3px 6px rgba(0,0,0,.35)}
+.card .ctype{text-align:center;font-size:11px;letter-spacing:2.5px;font-weight:bold;color:#7a4a08;margin:2px 0 4px}
+.card .cdesc{font-size:13.5px;line-height:1.32;text-align:center}
+.card .cdesc b{color:#b83a08}
+.card.rare{border-color:#b8860b;background:linear-gradient(170deg,#fffbe8,#ffe9a8 65%,#f2c14e)}
+.card.uncommon{border-color:#2477a8;background:linear-gradient(170deg,#f2fbff,#cfeef8 65%,#a5d8ec)}
+.card.playing{animation:playCard .42s ease forwards;pointer-events:none}
+@keyframes playCard{40%{transform:translateY(-120px) scale(1.18);opacity:1}100%{transform:translateY(-190px) scale(.6);opacity:0}}
+#energyOrb{position:absolute;left:26px;bottom:44px;width:96px;height:96px;border-radius:50%;background:radial-gradient(circle at 34% 28%,#fff3b0,#ffb340 48%,#e86a17 78%,#a83c05);border:3.5px solid #fff3cf;box-shadow:0 12px 28px rgba(0,0,0,.5),0 0 34px rgba(255,160,50,.75);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:22;text-shadow:0 2px 4px rgba(90,30,0,.8)}
+#energyOrb .big{font-size:34px;font-weight:bold;line-height:1}
+#energyOrb .lbl{font-size:11px;letter-spacing:2.5px}
+#endTurn{position:absolute;right:30px;bottom:126px;z-index:22}
+.pile{position:absolute;bottom:14px;width:64px;text-align:center;z-index:21;font-size:12px;letter-spacing:1px;color:#fff3d0;text-shadow:0 2px 4px #000}
+.pile .box{height:52px;border-radius:9px;border:2.5px solid rgba(255,243,207,.85);display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:bold;background:linear-gradient(160deg,#6a2fb8,#38186e);box-shadow:0 8px 16px rgba(0,0,0,.5)}
+#drawPile{left:138px}#discardPile{right:138px}
+#discardPile .box{background:linear-gradient(160deg,#8c4a2f,#4e2412)}
+#log{position:absolute;left:22px;top:122px;width:210px;z-index:7;padding:11px 14px;font-size:13.5px;line-height:1.5}
+#log b{color:#ffd76a;letter-spacing:2px;font-size:12px}
+#log div{opacity:.92}
+.dmgNum{position:absolute;z-index:50;font-weight:bold;pointer-events:none;text-shadow:0 3px 0 rgba(80,10,0,.85),0 6px 14px rgba(0,0,0,.6);animation:floatUp 1.25s ease-out forwards}
+@keyframes floatUp{0%{transform:translateY(8px) scale(.7);opacity:0}14%{opacity:1;transform:translateY(-14px) scale(1.18)}72%{opacity:1}100%{transform:translateY(-84px) scale(1);opacity:0}}
+#toast{position:absolute;top:150px;left:50%;transform:translateX(-50%);z-index:55;font-size:34px;font-weight:bold;letter-spacing:3px;color:#ffd76a;text-shadow:0 3px 0 rgba(96,26,0,.9),0 10px 24px rgba(0,0,0,.6);opacity:0;pointer-events:none;transition:opacity .25s;white-space:nowrap}
+/* ---------- choice screens ---------- */
+.choiceWrap{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;padding-top:44px;z-index:12}
+.choiceWrap h2{font-size:44px;letter-spacing:4px;color:#fff3d0;text-shadow:0 4px 0 rgba(96,26,0,.8),0 12px 26px rgba(0,0,0,.6);text-align:center}
+.choiceWrap .sub{font-size:18px;color:#fff7e6;text-shadow:0 2px 8px rgba(40,0,60,.9);text-align:center;max-width:840px;line-height:1.45}
+.cardRow{display:flex;gap:26px;align-items:flex-start}
+.cardRow .card{margin:0;width:176px;height:248px}
+.cardRow .card .cart{height:82px;font-size:52px}
+.cardRow .card .cdesc{font-size:15px}
+.cardRow .card .cname{font-size:18px}
+.optRow{display:flex;gap:22px}
+.opt{width:252px;padding:24px 22px;text-align:center;cursor:pointer;transition:transform .14s}
+.opt:hover{transform:translateY(-6px) scale(1.03)}
+.opt .ic{font-size:56px;margin-bottom:8px}
+.opt h3{color:#ffd76a;font-size:21px;letter-spacing:1px;margin-bottom:8px}
+.opt p{font-size:15.5px;line-height:1.5}
+.opt .price{margin-top:10px;font-size:18px;font-weight:bold;color:#ffd76a}
+.opt.disabled{opacity:.45;pointer-events:none}
+.shopGrid{display:flex;gap:20px;align-items:flex-start}
+.shopItem{text-align:center}
+.shopItem .priceTag{margin-top:9px;display:inline-block;padding:5px 16px;border-radius:999px;background:rgba(38,16,66,.9);border:2px solid #ffd76a;font-weight:bold;font-size:16px}
+.shopItem.sold{opacity:.35;pointer-events:none}
+#endStats{display:flex;gap:16px}
+.statBox{padding:16px 26px;text-align:center;min-width:138px}
+.statBox .v{font-size:36px;font-weight:bold;color:#ffd76a}
+.statBox .k{font-size:12px;letter-spacing:2.5px;margin-top:2px}
+</style></head><body>
+<div id="wrap"><div id="stage">
+<div id="bg"></div><div id="embers"></div>
+<div id="topbar"></div>
+<section class="screen" id="scrTitle"></section>
+<section class="screen" id="scrMap"></section>
+<section class="screen" id="scrCombat"></section>
+<section class="screen" id="scrChoice"></section>
+<div id="toast"></div><div id="vignette"></div>
+</div></div>
+<script>
+'use strict';
+const $=s=>document.querySelector(s), el=(t,c,h)=>{const e=document.createElement(t);if(c)e.className=c;if(h!=null)e.innerHTML=h;return e};
+const rnd=(a,b)=>a+Math.random()*(b-a), ri=(a,b)=>Math.floor(rnd(a,b+1)), pick=a=>a[Math.floor(Math.random()*a.length)];
+const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+/* ================= BACKDROP : dawn cathedral above the clouds ================= */
+function backdropSVG(){return `<svg viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid slice">
+<defs>
+<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a4d9e"/><stop offset=".34" stop-color="#5ea8d8"/><stop offset=".58" stop-color="#a8dcf0"/><stop offset=".76" stop-color="#ffd9a0"/><stop offset="1" stop-color="#ffb37a"/></linearGradient>
+<radialGradient id="sun" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#fffbe8"/><stop offset=".35" stop-color="#ffe9a0"/><stop offset="1" stop-color="#ffb340" stop-opacity="0"/></radialGradient>
+<linearGradient id="far" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7a6ab8"/><stop offset="1" stop-color="#5a4a96"/></linearGradient>
+<linearGradient id="mid" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4a3578"/><stop offset="1" stop-color="#33225c"/></linearGradient>
+<linearGradient id="floor" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8c5a78"/><stop offset=".25" stop-color="#6e4066"/><stop offset="1" stop-color="#3c2050"/></linearGradient>
+<linearGradient id="glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe9a0"/><stop offset=".5" stop-color="#ff9d5c"/><stop offset="1" stop-color="#d84a6e"/></linearGradient>
+</defs>
+<rect width="1280" height="720" fill="url(#sky)"/>
+<circle cx="640" cy="300" r="330" fill="url(#sun)"/>
+<circle cx="640" cy="300" r="86" fill="#fff6d8"/>
+${[[140,110,1],[1080,84,.8],[900,168,.62],[300,190,.55]].map(c=>`<g transform="translate(${c[0]} ${c[1]}) scale(${c[2]})" fill="#ffffff" opacity=".88"><ellipse cx="0" cy="0" rx="96" ry="26"/><ellipse cx="-52" cy="10" rx="62" ry="20"/><ellipse cx="56" cy="9" rx="68" ry="21"/><ellipse cx="2" cy="-16" rx="56" ry="22"/></g>`).join('')}
+<g fill="url(#far)" opacity=".75">
+<path d="M-20 520 L70 300 L110 300 L150 190 L190 300 L240 300 L300 520 Z"/><path d="M980 520 L1050 320 L1095 320 L1135 210 L1175 320 L1220 320 L1300 520 Z"/>
+<path d="M330 520 L390 380 L430 380 L460 300 L490 380 L530 380 L580 520 Z"/><path d="M700 520 L750 390 L790 390 L820 315 L850 390 L890 390 L940 520 Z"/></g>
+<g><path d="M470 540 L500 210 L545 210 L640 84 L735 210 L780 210 L810 540 Z" fill="url(#mid)"/>
+<path d="M640 40 L668 130 L612 130 Z" fill="#2c1c50"/><circle cx="640" cy="36" r="13" fill="#ffd76a"/>
+<path d="M588 540 L588 330 Q640 262 692 330 L692 540 Z" fill="url(#glass)"/>
+<path d="M640 292 L640 540 M588 400 L692 400 M596 468 L684 468" stroke="#4a2a5e" stroke-width="7"/>
+<circle cx="640" cy="352" r="30" fill="#fff3b0" opacity=".9"/><circle cx="640" cy="352" r="30" fill="none" stroke="#4a2a5e" stroke-width="6"/>
+${[522,724].map(x=>`<path d="M${x} 540 L${x} 360 Q${x+18} 322 ${x+36} 360 L${x+36} 540 Z" fill="url(#glass)" opacity=".92"/>`).join('')}
+<path d="M470 540 L810 540 L810 566 L470 566 Z" fill="#241640"/></g>
+<g fill="#241640"><path d="M0 720 L0 470 L60 470 L92 356 L124 470 L196 470 L196 720 Z"/><path d="M1280 720 L1280 470 L1220 470 L1188 356 L1156 470 L1084 470 L1084 720 Z"/></g>
+<g fill="#ffd76a">${[42,92,142,1138,1188,1238].map(x=>`<rect x="${x}" y="500" width="15" height="34" rx="7"/>`).join('')}</g>
+<rect y="540" width="1280" height="180" fill="url(#floor)"/>
+<ellipse cx="640" cy="552" rx="660" ry="30" fill="#ffcf96" opacity=".5"/>
+<g stroke="rgba(255,220,170,.28)" stroke-width="3">${[-420,-280,-140,0,140,280,420].map(dx=>`<path d="M${640+dx*.35} 548 L${640+dx*1.7} 720"/>`).join('')}<path d="M0 592 L1280 592 M0 648 L1280 648"/></g>
+<g fill="#ffffff" opacity=".8"><ellipse cx="180" cy="560" rx="230" ry="26"/><ellipse cx="1120" cy="566" rx="240" ry="28"/><ellipse cx="640" cy="700" rx="420" ry="34" opacity=".55"/></g>
+</svg>`}
+$('#bg').innerHTML=backdropSVG();
+(()=>{const box=$('#embers');for(let i=0;i<42;i++){const s=el('div','ember');const sz=rnd(3,9);s.style.cssText=`left:${rnd(0,1260)}px;bottom:${rnd(-30,190)}px;width:${sz}px;height:${sz}px;animation-duration:${rnd(5,11)}s;animation-delay:${rnd(-11,0)}s`;box.appendChild(s)}})();
+document.addEventListener('mousemove',e=>{const x=(e.clientX/innerWidth-.5)*14,y=(e.clientY/innerHeight-.5)*8;$('#bg').style.transform=`translate(${-x}px,${-y}px) scale(1.03)`});
+function fit(){const s=Math.min(innerWidth/1280,innerHeight/720);$('#stage').style.transform=`scale(${s})`}
+addEventListener('resize',fit);fit();
+/* ================= CHARACTER ART (hand-drawn SVG silhouettes) ================= */
+function heroSVG(){return `<svg viewBox="0 0 240 280">
+<path d="M52 268 Q40 150 78 96 L120 78 L162 96 Q200 150 188 268 Q120 246 52 268Z" fill="#8c1e3c"/>
+<path d="M70 268 Q62 168 92 112 L120 100 L148 112 Q178 168 170 268 Q120 250 70 268Z" fill="#c22a4e"/>
+<path d="M92 118 L148 118 L158 210 L82 210Z" fill="#f2c14e"/><path d="M92 118 L148 118 L152 158 L88 158Z" fill="#ffe9a0"/>
+<circle cx="120" cy="152" r="17" fill="#ff8a2a"/><circle cx="120" cy="152" r="9" fill="#fff3b0"/>
+<path d="M84 210 L156 210 L162 244 L78 244Z" fill="#5a3a8c"/><rect x="78" y="204" width="84" height="13" rx="5" fill="#3c2050"/><rect x="108" y="202" width="24" height="17" rx="4" fill="#ffd76a"/>
+<circle cx="120" cy="74" r="34" fill="#ffd9b0"/>
+<path d="M84 78 Q78 26 120 22 Q162 26 156 78 Q150 44 120 42 Q90 44 84 78Z" fill="#3c2050"/>
+<path d="M120 8 L132 40 L108 40Z" fill="#ff8a2a"/><circle cx="120" cy="10" r="7" fill="#ffd76a"/>
+<circle cx="108" cy="74" r="4.5" fill="#2c1608"/><circle cx="132" cy="74" r="4.5" fill="#2c1608"/>
+<path d="M110 90 Q120 97 130 90" stroke="#a85a3c" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+<path d="M158 122 L206 62 L218 72 L178 140Z" fill="#dfe9f2"/><path d="M206 62 L226 34 L220 76Z" fill="#ffffff"/>
+<rect x="150" y="128" width="34" height="10" rx="4" transform="rotate(-52 167 133)" fill="#8a5a12"/>
+<path d="M82 126 Q44 150 40 196 L66 204 Q72 164 96 146Z" fill="#2477a8"/><path d="M52 158 L66 158 L64 192 L52 188Z" fill="#ffd76a"/>
+</svg>`}
+/* shape painters: each returns inner SVG for a 240x240 box */
+const SHAPES={
+slime:c=>`<path d="M34 208 Q22 96 120 58 Q218 96 206 208 Q120 228 34 208Z" fill="${c}"/><ellipse cx="88" cy="104" rx="30" ry="18" fill="#fff" opacity=".45"/><circle cx="92" cy="146" r="10" fill="#1c1030"/><circle cx="148" cy="146" r="10" fill="#1c1030"/><path d="M96 182 Q120 168 144 182" stroke="#1c1030" stroke-width="7" fill="none" stroke-linecap="round"/><circle cx="66" cy="172" r="12" fill="#ff9db0" opacity=".8"/><circle cx="174" cy="172" r="12" fill="#ff9db0" opacity=".8"/>`,
+bat:c=>`<path d="M96 120 Q30 60 8 128 Q44 124 40 162 Q74 148 96 168Z" fill="${c}"/><path d="M144 120 Q210 60 232 128 Q196 124 200 162 Q166 148 144 168Z" fill="${c}"/><ellipse cx="120" cy="148" rx="46" ry="56" fill="${c}"/><path d="M88 104 L78 58 L112 88Z" fill="${c}"/><path d="M152 104 L162 58 L128 88Z" fill="${c}"/><circle cx="104" cy="140" r="8" fill="#ffd76a"/><circle cx="136" cy="140" r="8" fill="#ffd76a"/><path d="M104 168 L112 186 L120 168 L128 186 L136 168" fill="#fff"/>`,
+knight:c=>`<path d="M58 224 L66 118 L174 118 L182 224Z" fill="${c}"/><rect x="66" y="150" width="108" height="16" fill="#ffd76a"/><path d="M120 14 L150 66 L90 66Z" fill="#ff8a2a"/><path d="M72 118 L72 70 Q120 34 168 70 L168 118Z" fill="#cfdbe8"/><rect x="88" y="84" width="64" height="13" rx="6" fill="#1c1030"/><circle cx="106" cy="90" r="4" fill="#ff5a3c"/><circle cx="134" cy="90" r="4" fill="#ff5a3c"/><path d="M176 110 L222 40 L234 50 L196 128Z" fill="#eaf2fa"/><path d="M30 128 Q14 186 52 222 Q86 190 76 128Z" fill="#8c1e3c"/><circle cx="52" cy="168" r="13" fill="#ffd76a"/>`,
+golem:c=>`<path d="M44 224 L34 128 L74 84 L166 84 L206 128 L196 224Z" fill="${c}"/><path d="M74 84 L92 40 L148 40 L166 84Z" fill="${c}"/><circle cx="102" cy="66" r="7" fill="#7df0ff"/><circle cx="138" cy="66" r="7" fill="#7df0ff"/><path d="M60 150 L96 132 L120 162 L150 130 L184 152" stroke="#ffd76a" stroke-width="7" fill="none"/><circle cx="120" cy="196" r="17" fill="#ff8a2a"/><path d="M34 128 L6 190 L38 204 L52 150Z" fill="${c}"/><path d="M206 128 L234 190 L202 204 L188 150Z" fill="${c}"/>`,
+witch:c=>`<path d="M62 224 Q70 140 120 128 Q170 140 178 224Z" fill="${c}"/><circle cx="120" cy="102" r="34" fill="#ffd9b0"/><path d="M44 92 Q120 66 196 92 Q120 112 44 92Z" fill="#2c1c50"/><path d="M88 84 L142 8 L158 84Z" fill="#3c2566"/><circle cx="146" cy="14" r="10" fill="#ffd76a"/><circle cx="108" cy="102" r="4.5" fill="#2c1608"/><circle cx="132" cy="102" r="4.5" fill="#2c1608"/><path d="M108 120 Q120 128 134 118" stroke="#a81e3c" stroke-width="4" fill="none"/><path d="M172 210 L214 96" stroke="#8a5a12" stroke-width="9" stroke-linecap="round"/><circle cx="218" cy="86" r="17" fill="#c98aff"/><circle cx="218" cy="86" r="8" fill="#fff"/>`,
+spider:c=>`${[-1,1].map(s=>`<g stroke="${c}" stroke-width="13" fill="none" stroke-linecap="round"><path d="M${120+s*40} 140 Q${120+s*96} 96 ${120+s*108} 44"/><path d="M${120+s*46} 166 Q${120+s*104} 150 ${120+s*112} 104"/><path d="M${120+s*44} 192 Q${120+s*100} 206 ${120+s*104} 232"/></g>`).join('')}<ellipse cx="120" cy="168" rx="58" ry="52" fill="${c}"/><circle cx="120" cy="112" r="30" fill="${c}"/><circle cx="108" cy="108" r="7" fill="#ff5a3c"/><circle cx="132" cy="108" r="7" fill="#ff5a3c"/><circle cx="94" cy="122" r="4.5" fill="#ffd76a"/><circle cx="146" cy="122" r="4.5" fill="#ffd76a"/><path d="M104 132 L112 150 L120 132 L128 150 L136 132" fill="#fff"/><path d="M92 176 Q120 156 148 176 Q120 198 92 176Z" fill="#ffd76a"/>`,
+dragon:c=>`<path d="M96 128 Q18 66 6 150 Q52 138 62 178 Q84 150 104 164Z" fill="${c}" opacity=".85"/><path d="M150 120 Q222 52 234 140 Q190 130 180 172 Q160 142 142 156Z" fill="${c}" opacity=".85"/><path d="M70 224 Q66 140 104 104 L146 104 Q182 142 174 224Z" fill="${c}"/><path d="M96 224 Q100 160 122 140 Q146 160 148 224Z" fill="#ffe9c9"/><path d="M92 108 Q84 52 128 40 L176 58 L196 92 L158 108 Q120 124 92 108Z" fill="${c}"/><path d="M104 52 L88 16 L122 38Z" fill="#ffd76a"/><path d="M140 44 L140 8 L162 38Z" fill="#ffd76a"/><circle cx="146" cy="74" r="8" fill="#ffd76a"/><circle cx="146" cy="74" r="3.5" fill="#1c1030"/><path d="M168 96 L178 112 L188 94" fill="#fff"/><circle cx="188" cy="84" r="5" fill="#7a2a10"/><path d="M196 84 Q226 96 220 122 Q204 106 192 104Z" fill="#ff8a2a"/>`,
+eye:c=>`<path d="M22 120 Q120 26 218 120 Q120 214 22 120Z" fill="#fff6ea"/><circle cx="120" cy="120" r="52" fill="${c}"/><circle cx="120" cy="120" r="26" fill="#1c1030"/><circle cx="104" cy="102" r="11" fill="#fff"/><path d="M60 66 L40 26 M120 48 L120 8 M180 66 L200 26" stroke="${c}" stroke-width="11" stroke-linecap="round"/><path d="M84 196 Q120 220 156 196" stroke="${c}" stroke-width="9" fill="none" stroke-linecap="round"/>`,
+plant:c=>`<path d="M104 224 Q110 160 120 128 Q130 160 136 224Z" fill="#2e7d46"/><path d="M112 190 Q54 176 36 128 Q92 132 112 168Z" fill="#35b84e"/><path d="M128 190 Q186 176 204 128 Q148 132 128 168Z" fill="#35b84e"/><path d="M120 128 Q58 116 44 48 Q108 52 120 104 Q132 52 196 48 Q182 116 120 128Z" fill="${c}"/><path d="M62 76 L78 96 L92 72 L108 94 L122 70 L136 94 L150 72 L164 96 L178 76" fill="#fff"/><circle cx="120" cy="112" r="13" fill="#ffd76a"/>`,
+ghost:c=>`<path d="M56 222 L56 118 Q56 42 120 42 Q184 42 184 118 L184 222 L156 196 L132 222 L108 196 L84 222Z" fill="${c}" opacity=".94"/><ellipse cx="96" cy="112" rx="11" ry="17" fill="#1c2a4e"/><ellipse cx="144" cy="112" rx="11" ry="17" fill="#1c2a4e"/><ellipse cx="120" cy="152" rx="13" ry="18" fill="#1c2a4e"/><circle cx="76" cy="140" r="11" fill="#9be1ff" opacity=".8"/><circle cx="164" cy="140" r="11" fill="#9be1ff" opacity=".8"/><path d="M120 42 L132 14 L146 40Z" fill="#ffd76a"/>`,
+brute:c=>`<path d="M40 224 Q34 120 84 92 L156 92 Q206 120 200 224Z" fill="${c}"/><circle cx="120" cy="76" r="38" fill="${c}"/><path d="M84 52 Q52 30 44 62 Q70 66 86 78Z" fill="#fff3d0"/><path d="M156 52 Q188 30 196 62 Q170 66 154 78Z" fill="#fff3d0"/><circle cx="106" cy="74" r="5.5" fill="#ffd76a"/><circle cx="134" cy="74" r="5.5" fill="#ffd76a"/><path d="M94 98 L106 116 L118 98 L130 116 L142 98" fill="#fff"/><rect x="66" y="150" width="108" height="20" rx="8" fill="#5a3410"/><circle cx="120" cy="160" r="13" fill="#ffd76a"/><path d="M196 150 L232 84" stroke="#8a5a12" stroke-width="13" stroke-linecap="round"/><circle cx="234" cy="76" r="19" fill="#8c8c9e"/>`,
+archer:c=>`<path d="M74 224 Q78 142 120 130 Q162 142 166 224Z" fill="${c}"/><circle cx="120" cy="100" r="33" fill="#ffd9b0"/><path d="M86 104 Q82 52 120 48 Q158 52 154 104 Q146 72 120 70 Q94 72 86 104Z" fill="#2e7d46"/><path d="M96 58 L74 22 L112 44Z" fill="#35b84e"/><circle cx="108" cy="100" r="4.5" fill="#2c1608"/><circle cx="132" cy="100" r="4.5" fill="#2c1608"/><path d="M186 44 Q232 124 186 208" stroke="#8a5a12" stroke-width="9" fill="none"/><path d="M186 44 L186 208" stroke="#fff3d0" stroke-width="3"/><path d="M120 126 L196 126" stroke="#ffd76a" stroke-width="6"/><path d="M196 126 L178 116 L178 136Z" fill="#eaf2fa"/>`,
+imp:c=>`<path d="M66 224 Q60 148 120 138 Q180 148 174 224Z" fill="${c}"/><circle cx="120" cy="104" r="42" fill="${c}"/><path d="M86 76 L58 30 L102 58Z" fill="#ffd76a"/><path d="M154 76 L182 30 L138 58Z" fill="#ffd76a"/><circle cx="104" cy="100" r="7" fill="#fff3b0"/><circle cx="136" cy="100" r="7" fill="#fff3b0"/><path d="M92 128 Q120 148 148 128 L138 144 L126 132 L114 144 L102 132Z" fill="#fff"/><path d="M174 190 Q224 176 216 126" stroke="${c}" stroke-width="12" fill="none" stroke-linecap="round"/><path d="M216 100 L228 132 L202 130Z" fill="#ff8a2a"/><circle cx="120" cy="182" r="16" fill="#ffd76a"/>`,
+serpent:c=>`<path d="M44 224 Q40 168 96 162 Q170 154 158 108 Q150 72 104 78" stroke="${c}" stroke-width="42" fill="none" stroke-linecap="round"/><path d="M44 224 Q40 168 96 162" stroke="#ffe9c9" stroke-width="16" fill="none" stroke-linecap="round" opacity=".7"/><ellipse cx="102" cy="72" rx="40" ry="30" fill="${c}"/><circle cx="92" cy="64" r="7" fill="#ffd76a"/><circle cx="92" cy="64" r="3" fill="#1c1030"/><path d="M64 84 L34 96 M34 96 L20 84 M34 96 L22 108" stroke="#ff5a7a" stroke-width="6" fill="none" stroke-linecap="round"/><path d="M118 44 L132 14 L146 46Z" fill="#ffd76a"/><path d="M86 40 L92 12 L108 38Z" fill="#ffd76a"/>`,
+angel:c=>`<path d="M92 130 Q20 84 12 160 Q56 150 66 190 Q84 158 100 168Z" fill="#fff6ea"/><path d="M148 130 Q220 84 228 160 Q184 150 174 190 Q156 158 140 168Z" fill="#fff6ea"/><path d="M82 224 Q88 146 120 134 Q152 146 158 224Z" fill="${c}"/><circle cx="120" cy="102" r="32" fill="#ffe3c2"/><ellipse cx="120" cy="58" rx="30" ry="9" fill="none" stroke="#ffd76a" stroke-width="7"/><path d="M90 100 Q88 62 120 60 Q152 62 150 100 Q142 74 120 72 Q98 74 90 100Z" fill="#f2c14e"/><circle cx="108" cy="102" r="4.5" fill="#2c1608"/><circle cx="132" cy="102" r="4.5" fill="#2c1608"/><path d="M168 206 L196 96" stroke="#ffd76a" stroke-width="8" stroke-linecap="round"/><circle cx="198" cy="86" r="15" fill="#fff3b0"/>`,
+boss:c=>`<path d="M84 140 Q6 70 2 168 Q52 152 66 198 Q82 162 98 176Z" fill="#5a1e6e"/><path d="M156 140 Q234 70 238 168 Q188 152 174 198 Q158 162 142 176Z" fill="#5a1e6e"/><path d="M58 232 Q58 138 120 124 Q182 138 182 232Z" fill="${c}"/><path d="M92 232 Q96 168 120 152 Q144 168 148 232Z" fill="#ffd76a"/><circle cx="120" cy="184" r="19" fill="#ff5a3c"/><circle cx="120" cy="184" r="9" fill="#fff3b0"/><path d="M76 96 Q74 34 120 30 Q166 34 164 96 L150 128 L90 128Z" fill="#e8ddf2"/><path d="M82 44 L54 4 L102 30Z" fill="#2c1c50"/><path d="M158 44 L186 4 L138 30Z" fill="#2c1c50"/><path d="M120 30 L132 0 L144 30Z" fill="#ff8a2a"/><circle cx="102" cy="88" r="7" fill="#ff2a3c"/><circle cx="138" cy="88" r="7" fill="#ff2a3c"/><path d="M96 116 L108 132 L120 116 L132 132 L144 116" fill="#2c1c50"/>`};
+const enemySVG=(e,w)=>`<svg viewBox="0 0 240 240" width="${w||190}">${SHAPES[e.shape](e.color)}</svg>`;
+/* ================= DATA ================= */
+/* card: [name,cost,type,rarity,icon,hue,desc,effects]  effects: dmg,hits,block,draw,energy,vuln,weak,str,poison,burn,heal,aoe,exhaust,self */
+const CARDS=[
+['Ember Strike',1,'Attack','common','🗡️','#ffb37a','Deal <b>7</b> damage.',{dmg:7}],
+['Cinder Guard',1,'Skill','common','🛡️','#a5d8ec','Gain <b>6</b> Block.',{block:6}],
+['Quick Jab',0,'Attack','common','👊','#ffd9a0','Deal <b>4</b> damage. Draw <b>1</b>.',{dmg:4,draw:1}],
+['Twin Sparks',1,'Attack','common','✨','#ffe9a0','Deal <b>4</b> damage twice.',{dmg:4,hits:2}],
+['Stone Skin',2,'Skill','common','🪨','#cfdbe8','Gain <b>13</b> Block.',{block:13}],
+['Kindle',1,'Skill','common','🔥','#ffb37a','Apply <b>3</b> Burn.',{burn:3}],
+['Venom Dart',1,'Attack','common','🎯','#b8e6a0','Deal <b>3</b>. Apply <b>3</b> Poison.',{dmg:3,poison:3}],
+['Shoulder Bash',1,'Attack','common','💥','#ffc9a0','Deal <b>6</b>. Gain <b>4</b> Block.',{dmg:6,block:4}],
+['Deep Breath',1,'Skill','common','🌬️','#cfeef8','Draw <b>2</b> cards.',{draw:2}],
+['Trip Wire',1,'Skill','common','🪤','#e6d3a0','Apply <b>2</b> Weak.',{weak:2}],
+['Crack Armor',1,'Skill','common','🔨','#d8c9f0','Apply <b>2</b> Vulnerable.',{vuln:2}],
+['Second Wind',1,'Skill','common','🍃','#b8e6c9','Heal <b>4</b> HP. Exhaust.',{heal:4,exhaust:1}],
+['Heavy Cleave',2,'Attack','common','🪓','#ffb37a','Deal <b>15</b> damage.',{dmg:15}],
+['Spark Shield',1,'Skill','common','⚡','#fff3b0','Gain <b>5</b> Block. Deal <b>3</b>.',{block:5,dmg:3}],
+['Flame Wave',2,'Attack','uncommon','🌊','#ff9d7a','Deal <b>9</b> to ALL enemies.',{dmg:9,aoe:1}],
+['Battle Trance',0,'Skill','uncommon','🧘','#d8c9f0','Draw <b>3</b>. Exhaust.',{draw:3,exhaust:1}],
+['Adrenaline',0,'Skill','uncommon','💉','#ffb8c9','Gain <b>1</b> Energy. Draw <b>1</b>. Exhaust.',{energy:1,draw:1,exhaust:1}],
+['Iron Wave',1,'Attack','uncommon','🌐','#a5d8ec','Gain <b>7</b> Block. Deal <b>7</b>.',{block:7,dmg:7}],
+['Uppercut',2,'Attack','uncommon','🥊','#ffc9a0','Deal <b>13</b>. Apply <b>1</b> Weak + <b>1</b> Vulnerable.',{dmg:13,weak:1,vuln:1}],
+['Inflame',1,'Power','uncommon','♨️','#ff9d7a','Gain <b>2</b> Strength.',{str:2}],
+['Toxic Cloud',1,'Skill','uncommon','☁️','#b8e6a0','Apply <b>4</b> Poison to ALL.',{poison:4,aoe:1}],
+['Whirlwind',2,'Attack','uncommon','🌀','#cfeef8','Deal <b>6</b> to ALL, twice.',{dmg:6,hits:2,aoe:1}],
+['Blood Pact',0,'Skill','uncommon','🩸','#ffb8c9','Lose <b>3</b> HP. Gain <b>2</b> Energy.',{self:3,energy:2}],
+['Riposte',1,'Attack','uncommon','🤺','#e6f0ff','Deal <b>5</b> + your Block.',{dmg:5,blockDmg:1}],
+['Phoenix Feather',1,'Skill','uncommon','🪶','#ffe9a0','Heal <b>7</b>. Exhaust.',{heal:7,exhaust:1}],
+['Shatter',1,'Attack','uncommon','💎','#c9e8ff','Deal <b>8</b>. Double vs Vulnerable.',{dmg:8,shatter:1}],
+['Ember Dance',1,'Attack','uncommon','💃','#ffb8d8','Deal <b>3</b> damage 3 times.',{dmg:3,hits:3}],
+['Bulwark',2,'Skill','uncommon','🏰','#cfdbe8','Gain <b>16</b> Block. Draw <b>1</b>.',{block:16,draw:1}],
+['Executioner',2,'Attack','rare','☠️','#d8b8e6','Deal <b>22</b>. +<b>12</b> if target below half HP.',{dmg:22,execute:12}],
+['Meteor Fall',3,'Attack','rare','☄️','#ff9d7a','Deal <b>24</b> to ALL. Apply <b>2</b> Burn.',{dmg:24,aoe:1,burn:2}],
+['Demon Form',3,'Power','rare','😈','#c98aff','Gain <b>4</b> Strength. Exhaust.',{str:4,exhaust:1}],
+['Aegis of Dawn',2,'Skill','rare','🌅','#ffe9a0','Gain <b>20</b> Block. Heal <b>5</b>.',{block:20,heal:5}],
+['Grand Finale',3,'Attack','rare','🎆','#ffd9f0','Deal <b>10</b> damage 4 times.',{dmg:10,hits:4}],
+['Time Warp',1,'Skill','rare','⏳','#c9e8ff','Gain <b>2</b> Energy. Draw <b>2</b>. Exhaust.',{energy:2,draw:2,exhaust:1}],
+['Soul Harvest',2,'Attack','rare','🌙','#b8c9f0','Deal <b>12</b> to ALL. Heal <b>2</b> per enemy.',{dmg:12,aoe:1,harvest:2}],
+['Immolation',2,'Attack','rare','🌋','#ff8a6e','Deal <b>18</b>. Apply <b>4</b> Burn.',{dmg:18,burn:4}],
+['Perfect Guard',1,'Skill','rare','🔰','#a5e8d8','Gain <b>10</b> Block. Draw <b>1</b>. Gain <b>1</b> Energy.',{block:10,draw:1,energy:1}],
+['Blade Storm',2,'Attack','rare','🌪️','#d8ecff','Deal <b>5</b> to ALL 3 times.',{dmg:5,hits:3,aoe:1}],
+['Last Stand',1,'Skill','rare','🚩','#ffc9a0','Gain Block equal to missing HP ÷ 3. Exhaust.',{lastStand:1,exhaust:1}],
+['Venom Lord',2,'Power','rare','🐍','#a0e6b8','Apply <b>6</b> Poison. Gain <b>1</b> Strength.',{poison:6,str:1}],
+['Starfall Arrow',1,'Attack','uncommon','🏹','#fff3b0','Deal <b>11</b>. Exhaust.',{dmg:11,exhaust:1}],
+['Frost Nova',1,'Skill','uncommon','❄️','#c9e8ff','Apply <b>2</b> Weak to ALL. Gain <b>6</b> Block.',{weak:2,aoe:1,block:6}],
+['War Banner',1,'Power','uncommon','🎌','#ffd9a0','Gain <b>1</b> Strength. Draw <b>1</b>.',{str:1,draw:1}],
+['Glass Cannon',2,'Attack','rare','🔮','#e6c9ff','Deal <b>30</b>. Lose <b>5</b> HP.',{dmg:30,self:5}],
+].map((c,i)=>({id:i,name:c[0],cost:c[1],type:c[2],rarity:c[3],icon:c[4],hue:c[5],desc:c[6],fx:c[7]}));
+const ENEMIES=[
+{name:'Cinder Slime',shape:'slime',color:'#5ec86e',hp:34,moves:[['atk',7],['atk',9],['def',8]]},
+{name:'Dusk Bat',shape:'bat',color:'#6a4a9e',hp:28,moves:[['atk',6],['atk',5],['buf',2]]},
+{name:'Ember Imp',shape:'imp',color:'#e86a3c',hp:32,moves:[['atk',8],['deb',1],['atk',10]]},
+{name:'Thorn Sprout',shape:'plant',color:'#e84a7a',hp:40,moves:[['atk',9],['def',10],['atk',7]]},
+{name:'Pale Wisp',shape:'ghost',color:'#bfe6f5',hp:30,moves:[['atk',8],['deb',2],['atk',11]]},
+{name:'Rust Knight',shape:'knight',color:'#7a8ca8',hp:52,moves:[['atk',11],['def',12],['atk',14]]},
+{name:'Venom Weaver',shape:'spider',color:'#3c8c5e',hp:46,moves:[['atk',9],['deb',2],['atk',13]]},
+{name:'Hex Witch',shape:'witch',color:'#8c3ca8',hp:48,moves:[['atk',12],['buf',3],['deb',2]]},
+{name:'Stone Warden',shape:'golem',color:'#8c94a8',hp:68,moves:[['atk',13],['def',16],['atk',16]]},
+{name:'Gloom Eye',shape:'eye',color:'#7a3cd8',hp:44,moves:[['atk',11],['deb',2],['atk',15]]},
+{name:'Sky Archer',shape:'archer',color:'#3ca86e',hp:42,moves:[['atk',12],['atk',9],['buf',2]]},
+{name:'Ash Brute',shape:'brute',color:'#c26a3c',hp:74,moves:[['atk',15],['atk',11],['buf',3]]},
+{name:'Jade Serpent',shape:'serpent',color:'#2aa88c',hp:58,moves:[['atk',13],['deb',2],['atk',17]]},
+{name:'Fallen Seraph',shape:'angel',color:'#f2b04e',hp:66,moves:[['atk',14],['def',14],['buf',3]]},
+{name:'Young Drake',shape:'dragon',color:'#d84a3c',hp:72,moves:[['atk',16],['atk',12],['buf',3]]},
+{name:'THE EMBER SOVEREIGN',shape:'boss',color:'#8c1e4e',hp:190,moves:[['atk',18],['buf',4],['atk',24],['def',20],['deb',2]]},
+];
+const RELICS=[
+['🔥','Ember Heart','Heal 6 HP after every battle.'],['⚔️','Warlord Sigil','Start each battle with 1 Strength.'],
+['🛡️','Dawn Aegis','Start each battle with 8 Block.'],['🃏','Fate Deck','Draw 1 extra card on turn 1.'],
+['💰','Gilded Idol','Gain 40% more gold.'],['🧪','Alchemist Flask','Heal 4 HP at the start of each battle.'],
+['👢','Swift Boots','Gain 1 Energy on turn 1.'],['🩸','Bloodstone','Attacks heal you for 1 HP.'],
+['🌋','Magma Core','Enemies start with 3 Burn.'],['☠️','Plague Vial','Enemies start with 3 Poison.'],
+['🎲','Lucky Ember','Card rewards offer 4 choices.'],['🏺','Ancient Urn','Max HP +12, heal 12 now.'],
+['🪶','Phoenix Plume','Once per run, survive death at 20 HP.'],['👑','Sovereign Crown','Elites drop double gold.']];
+const EVENTS=[
+{ic:'⛲',t:'Fountain of Embers',d:'A fountain of liquid light bubbles in a ruined chapel. Steam curls into shapes of old heroes.',opts:[['Drink deeply','Heal 18 HP',g=>{g.hp=clamp(g.hp+18,0,g.maxHp);return 'Warmth floods your veins. +18 HP.'}],['Bottle the light','Gain a random relic, lose 6 HP',g=>{g.hp-=6;gainRelic();return 'The bottle hums with power. −6 HP, relic gained!'}],['Walk away','Nothing happens',()=>'You leave the light to the ruins.']]},
+{ic:'🎭',t:'The Masked Merchant',d:'A figure in a porcelain mask fans out three gleaming cards. "One is cursed. All are cheap."',opts:[['Buy a card (35g)','A random rare card joins your deck',g=>{if(g.gold<35)return 'Not enough gold!';g.gold-=35;const c=pick(CARDS.filter(c=>c.rarity==='rare'));g.deck.push(c.id);return c.name+' added to your deck.'}],['Haggle','50% chance: gain 60 gold, else lose 8 HP',g=>Math.random()<.5?(g.gold+=60,'The merchant laughs and pays up. +60 gold.'):(g.hp-=8,'A hidden blade nicks you. −8 HP.')],['Refuse','Leave',()=>'The mask tilts, disappointed.']]},
+{ic:'🗿',t:'Shrine of the First Flame',d:'An ancient shrine. The flame in its bowl has burned since before the Spire rose.',opts:[['Offer blood','Lose 8 HP, gain 2 Strength in next battle',g=>{g.hp-=8;g.nextStr=(g.nextStr||0)+2;return 'The flame flares crimson. Power awaits.'}],['Offer gold (50g)','Heal to full',g=>{if(g.gold<50)return 'Not enough gold!';g.gold-=50;g.hp=g.maxHp;return 'Golden light mends every wound.'}],['Meditate','Upgrade a random card (cost −1)',g=>{const id=pick(g.deck);g.upgraded[id]=1;return CARDS[id].name+' now costs 1 less.'}]]},
+{ic:'📚',t:'Fallen Library',d:'Towering shelves lean over a reading pit. One book glows, chained shut, whispering your name.',opts:[['Read the glowing book','Gain a rare card, take 5 damage',g=>{g.hp-=5;const c=pick(CARDS.filter(c=>c.rarity==='rare'));g.deck.push(c.id);return 'Forbidden knowledge: '+c.name+'. −5 HP.'}],['Study tactics','Remove a card from your deck',g=>{const i=g.deck.indexOf(0);if(i>=0)g.deck.splice(i,1);return 'You unlearn a basic strike. Deck thinned.'}],['Rest among shelves','Heal 12 HP',g=>{g.hp=clamp(g.hp+12,0,g.maxHp);return 'Quiet pages, deep rest. +12 HP.'}]]}];
+/* ================= STATE ================= */
+let G=null, DIFF=1;
+const DIFFS=[['🌱 Wanderer',.8,90],['🔥 Ember Knight',1,78],['💀 Sovereign',1.28,68]];
+function newRun(diff){
+  G={diff,hp:DIFFS[diff][2],maxHp:DIFFS[diff][2],gold:99,floor:0,deck:[0,0,0,0,1,1,1,1,3,8],upgraded:{},relics:[],map:null,pos:null,stats:{kills:0,cards:0,goldEarned:0,turns:0},nextStr:0,plumeUsed:false,shot:false};
+  genMap();
+}
+function genMap(){
+  const rows=9,map=[];
+  const LANES=[110,310,510,710];
+  for(let r=0;r<rows;r++){
+    let lanes;
+    if(r===rows-1)lanes=[1.5];else if(r===0)lanes=[0,1,2,3].filter(()=>Math.random()<.8);else lanes=shuffle([0,1,2,3]).slice(0,ri(3,4)).sort();
+    if(lanes.length<3&&r<rows-1)lanes=[0,1,3];
+    const row=lanes.map((lane,i)=>{
+      let type='battle';
+      if(r===rows-1)type='boss';else if(r===rows-2)type='rest';else if(r>1){const x=Math.random();type=x<.46?'battle':x<.60?'elite':x<.72?'event':x<.85?'shop':'rest'}
+      return{r,i,lane,type,x:lane===1.5?410:LANES[lane]+rnd(-13,13),y:556-r*64,next:[],done:false};
+    });
+    map.push(row);
+  }
+  map.forEach((row,r)=>row.forEach(nd=>{
+    if(r<rows-1){const nx=map[r+1].filter(n=>Math.abs(n.lane-nd.lane)<=1.5);
+      const sorted=[...nx].sort((a,b)=>Math.abs(a.lane-nd.lane)-Math.abs(b.lane-nd.lane));
+      nd.next=[sorted[0]];const extra=sorted.find(n=>n!==sorted[0]&&Math.abs(n.lane-nd.lane)===1);
+      if(extra&&Math.random()<.6)nd.next.push(extra)}}));
+  /* ensure every node reachable */
+  for(let r=1;r<rows;r++)map[r].forEach(nd=>{if(!map[r-1].some(p=>p.next.includes(nd))){const p=[...map[r-1]].sort((a,b)=>Math.abs(a.x-nd.x)-Math.abs(b.x-nd.x))[0];p.next.push(nd)}});
+  G.map=map;
+}
+const NODE_IC={battle:'⚔️',elite:'👹',rest:'🏕️',shop:'🛒',event:'❓',boss:'👑'};
+function show(id){document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('on',s.id===id));$('#topbar').classList.toggle('on',id!=='scrTitle')}
+function renderTop(){
+  if(!G)return;
+  $('#topbar').innerHTML=`<span class="tb">❤️ ${Math.max(0,G.hp)}<small>/ ${G.maxHp} HP</small></span>
+  <span class="tb">🪙 ${G.gold}<small>GOLD</small></span>
+  <span class="tb">🗼 Floor ${G.floor+1}<small>/ 9</small></span>
+  <span class="tb">🃏 ${G.deck.length}<small>CARDS</small></span>
+  <span class="tb" style="color:#ffd98a">${DIFFS[G.diff][0]}</span>
+  <span id="tbRelics">${G.relics.map(i=>`<span class="relicIcon" title="${RELICS[i][1]} — ${RELICS[i][2]}">${RELICS[i][0]}</span>`).join('')}</span>`;
+}
+function toast(t){const e=$('#toast');e.textContent=t;e.style.opacity=1;setTimeout(()=>e.style.opacity=0,1500)}
+function hasRelic(i){return G.relics.includes(i)}
+function gainRelic(){const pool=RELICS.map((r,i)=>i).filter(i=>!hasRelic(i));if(!pool.length){G.gold+=80;return -1}const i=pick(pool);G.relics.push(i);if(i===11){G.maxHp+=12;G.hp+=12}renderTop();return i}
+/* ================= TITLE ================= */
+function renderTitle(){
+  show('scrTitle');
+  $('#scrTitle').innerHTML=`
+  <div class="heroArt">${heroSVG()}</div><div class="bossArt">${enemySVG(ENEMIES[15],330)}</div>
+  <div id="titleBox"><div class="subtitle">✦ CLIMB · BUILD · BURN ✦</div>
+  <h1 class="gameTitle">EMBERFALL<br>SPIRE</h1>
+  <div class="subtitle" style="margin-top:10px;font-size:18px;letter-spacing:3px">A ROGUELIKE DECKBUILDER ABOVE THE CLOUDS</div></div>
+  <div id="titleBtns">
+    <div class="diffRow">${DIFFS.map((d,i)=>`<span class="diff ${i===DIFF?'sel':''}" data-d="${i}">${d[0]}</span>`).join('')}</div>
+    <button class="btn" id="playBtn" style="font-size:27px;padding:16px 64px">▶ &nbsp;BEGIN THE CLIMB</button>
+    <button class="btn alt small" id="howBtn">📖 HOW TO PLAY</button>
+  </div>
+  <div id="howto" class="panel"><h2>HOW TO PLAY</h2>
+  <p>🗼 <b>Climb 9 floors</b> of the burning Spire. Choose your path on the map — battles, elites, shops, shrines and campfires — then face <b>The Ember Sovereign</b>.</p>
+  <p>🃏 Each turn you draw <b>5 cards</b> and gain <b>3 Energy</b>. Click a card to play it; attacks need a target — click the enemy. Keys <b>1–9</b> play cards, <b>E</b> ends your turn.</p>
+  <p>👁️ Enemies telegraph their next move in the pill above their head: <b>⚔️ attack</b>, <b>🛡️ defend</b>, <b>⬆️ buff</b>, <b>⬇️ debuff</b>. Block absorbs damage and fades each turn.</p>
+  <p>🔥 <b>Burn &amp; Poison</b> tick every turn. <b>Vulnerable</b> = +50% damage taken. <b>Weak</b> = −25% damage dealt. Build combos, collect relics, thin your deck — and don't die.</p>
+  <p style="text-align:center;margin-top:16px"><button class="btn small" id="howClose">GOT IT</button></p></div>`;
+  document.querySelectorAll('.diff').forEach(d=>d.onclick=()=>{DIFF=+d.dataset.d;renderTitle()});
+  $('#playBtn').onclick=()=>{newRun(DIFF);renderTop();renderMap();toast('CHOOSE YOUR PATH')};
+  $('#howBtn').onclick=()=>$('#howto').classList.add('on');
+  $('#howClose').onclick=()=>$('#howto').classList.remove('on');
+}
+/* ================= MAP ================= */
+function availNodes(){if(!G.pos)return G.map[0];return G.pos.next}
+function renderMap(){
+  show('scrMap');renderTop();
+  const avail=availNodes();
+  let lines='';
+  G.map.flat().forEach(nd=>nd.next.forEach(nx=>{
+    const lit=avail.includes(nx)&&nd===G.pos||(!G.pos&&false);
+    lines+=`<line x1="${nd.x}" y1="${nd.y}" x2="${nx.x}" y2="${nx.y}" stroke="${lit?'#ffd76a':'rgba(255,243,207,.55)'}" stroke-width="${lit?5:3.5}" stroke-dasharray="2 9" stroke-linecap="round"/>`}));
+  $('#scrMap').innerHTML=`
+  <div id="mapTitle">🗼 THE EMBERFALL SPIRE 🗼</div>
+  <div id="mapHint" class="panel"><b>YOUR CLIMB</b><br>HP and deck persist between floors. Elites guard relics. The Sovereign waits at the summit — rest before the final ascent.</div>
+  <div id="mapLegend" class="panel"><b>LEGEND</b><br>⚔️ Battle<br>👹 Elite (relic!)<br>🏕️ Campfire<br>🛒 Merchant<br>❓ Mystery<br>👑 The Sovereign</div>
+  <div id="mapBox"><svg id="mapSvg" viewBox="0 0 820 600">${lines}</svg>
+  ${G.map.flat().map(nd=>`<div class="mnode ${nd.type==='boss'?'boss':''} ${nd.done?'done':''} ${avail.includes(nd)?'avail':''}" style="left:${nd.x}px;top:${nd.y}px" data-r="${nd.r}" data-i="${nd.i}" title="${nd.type}">${NODE_IC[nd.type]}</div>`).join('')}
+  </div>`;
+  document.querySelectorAll('.mnode.avail').forEach(e=>e.onclick=()=>enterNode(G.map[+e.dataset.r][+e.dataset.i]));
+}
+function enterNode(nd){
+  nd.done=true;G.pos=nd;G.floor=nd.r;renderTop();
+  if(nd.type==='battle')startCombat(false,false);
+  else if(nd.type==='elite')startCombat(true,false);
+  else if(nd.type==='boss')startCombat(false,true);
+  else if(nd.type==='rest')renderRest();
+  else if(nd.type==='shop')renderShop();
+  else renderEvent();
+}
+/* ================= COMBAT ================= */
+let C=null;
+function spawnEnemy(idx,scale){
+  const base=ENEMIES[idx],hp=Math.round(base.hp*scale*rnd(.92,1.1));
+  return{base,name:base.name,shape:base.shape,color:base.color,hp,maxHp:hp,block:0,str:0,vuln:0,weak:0,poison:0,burn:0,moveI:ri(0,base.moves.length-1),dead:false,boss:idx===15,phase:1};
+}
+function startCombat(elite,boss,staged){
+  const scale=DIFFS[G.diff][1]*(1+G.floor*.055);
+  let foes;
+  if(boss)foes=[spawnEnemy(15,scale)];
+  else if(elite)foes=[spawnEnemy(ri(11,14),scale*1.15)];
+  else{const pool=ENEMIES.slice(0,Math.min(15,5+G.floor*2));const n=G.floor<1?1:(Math.random()<.45?2:1);
+    foes=Array.from({length:n},()=>spawnEnemy(ENEMIES.indexOf(pick(pool)),scale))}
+  C={foes,elite,boss,turn:0,energy:3,hand:[],draw:shuffle([...G.deck]),discard:[],exhaust:[],block:0,str:0,vuln:0,weak:0,selected:-1,busy:false,log:[],over:false};
+  if(hasRelic(1))C.str+=1; if(G.nextStr){C.str+=G.nextStr;G.nextStr=0}
+  if(hasRelic(2))C.block+=8;
+  if(hasRelic(5))G.hp=clamp(G.hp+4,0,G.maxHp);
+  foes.forEach(f=>{if(hasRelic(8))f.burn+=3;if(hasRelic(9))f.poison+=3});
+  show('scrCombat');
+  logLine(boss?'👑 The Sovereign rises!':elite?'👹 An elite blocks the way!':'⚔️ Battle joined!');
+  if(staged){stagedSetup()}else{startTurn(true)}
+  renderCombat();
+}
+function logLine(t){C.log.unshift(t);C.log=C.log.slice(0,5)}
+function drawCards(n){for(let i=0;i<n;i++){if(!C.draw.length){C.draw=shuffle(C.discard);C.discard=[];if(!C.draw.length)break}
+  if(C.hand.length<10)C.hand.push(C.draw.pop())}}
+function startTurn(first){
+  C.turn++;G.stats.turns++;C.energy=3+(first&&hasRelic(6)?1:0);if(!first)C.block=0;
+  if(C.vuln>0)C.vuln--;if(C.weak>0)C.weak--;
+  drawCards(5+(first&&hasRelic(3)?1:0));
+  logLine('— Turn '+C.turn+' —');
+}
+function intentOf(f){const m=f.base.moves[f.moveI%f.base.moves.length];
+  if(m[0]==='atk'){let d=m[1]+f.str;if(f.weak>0)d=Math.floor(d*.75);return{kind:'atk',icon:'⚔️',label:d+' dmg',val:d}}
+  if(m[0]==='def')return{kind:'def',icon:'🛡️',label:'Block '+m[1],val:m[1]};
+  if(m[0]==='buf')return{kind:'buf',icon:'⬆️',label:'+'+m[1]+' Strength',val:m[1]};
+  return{kind:'deb',icon:'⬇️',label:'Weaken you',val:m[1]}}
+function chips(o,isHero){
+  const c=[];if(o.block>0)c.push(`<span class="chip block">🛡️ ${o.block}</span>`);
+  if(o.str>0)c.push(`<span class="chip good">💪 ${o.str}</span>`);
+  if(o.vuln>0)c.push(`<span class="chip bad">💔 Vuln ${o.vuln}</span>`);
+  if(o.weak>0)c.push(`<span class="chip bad">🥀 Weak ${o.weak}</span>`);
+  if(!isHero&&o.poison>0)c.push(`<span class="chip bad">☠️ ${o.poison}</span>`);
+  if(!isHero&&o.burn>0)c.push(`<span class="chip bad">🔥 ${o.burn}</span>`);
+  return c.length?`<div class="chips">${c.join('')}</div>`:'';
+}
+function cardHTML(id,idx,extra){
+  const c=CARDS[id],cost=Math.max(0,c.cost-(G.upgraded[id]?1:0));
+  return `<div class="card ${c.rarity} ${extra||''}" data-idx="${idx}" style="transform:rotate(${(idx-2)*2.2}deg) translateY(${Math.abs(idx-2)*3.5}px)">
+  <div class="cost">${cost}</div><div class="cname">${c.name}${G.upgraded[id]?' +':''}</div>
+  <div class="cart" style="background:linear-gradient(160deg,${c.hue},#fff3d0)">${c.icon}</div>
+  <div class="ctype">${c.type.toUpperCase()} · ${c.rarity.toUpperCase()}</div><div class="cdesc">${c.desc}</div></div>`;
+}
+const ENEMY_POS={1:[[880,178,235]],2:[[715,192,208],[995,192,208]],3:[[635,198,183],[855,184,198],[1075,198,183]]};
+function renderCombat(){
+  renderTop();
+  const pos=ENEMY_POS[C.foes.length];
+  $('#scrCombat').innerHTML=`
+  <div id="combatBanner">${C.boss?'👑 THE EMBER SOVEREIGN':C.elite?'👹 ELITE BATTLE':'⚔️ BATTLE — FLOOR '+(G.floor+1)} · TURN ${C.turn}</div>
+  ${C.selected>=0?'<div id="turnTag">🎯 CHOOSE A TARGET</div>':''}
+  <div id="log" class="panel"><b>BATTLE LOG</b>${C.log.map(l=>`<div>${l}</div>`).join('')}</div>
+  <div class="fighter idle" id="heroFig" style="left:240px;top:174px;width:220px">
+    <div class="art" style="width:188px">${heroSVG()}</div>
+    <div class="plate"><div class="nm">🔥 Ember Knight</div>
+    <div class="hpbar"><div class="hpfill hero" style="width:${clamp(G.hp/G.maxHp*100,0,100)}%"></div><div class="hptext">${Math.max(0,G.hp)} / ${G.maxHp}</div></div>
+    ${chips(C,true)}</div></div>
+  ${C.foes.map((f,i)=>{const it=intentOf(f);return `
+  <div class="fighter idle ${f.dead?'dead':''} ${C.selected>=0&&!f.dead?'targetable':''}" id="foe${i}" data-foe="${i}" style="left:${pos[i][0]-115}px;top:${pos[i][1]}px">
+    ${f.dead?'':`<div class="intent ${it.kind}">${it.icon} ${it.label}</div>`}
+    <div class="art" style="width:${pos[i][2]}px">${enemySVG(f,pos[i][2])}</div>
+    <div class="plate"><div class="nm">${f.name}</div>
+    <div class="hpbar"><div class="hpfill" style="width:${clamp(f.hp/f.maxHp*100,0,100)}%"></div><div class="hptext">${Math.max(0,f.hp)} / ${f.maxHp}</div></div>
+    ${chips(f)}</div></div>`}).join('')}
+  <div id="energyOrb"><div class="big">${C.energy}</div><div class="lbl">ENERGY</div></div>
+  <div class="pile" id="drawPile"><div class="box">${C.draw.length}</div>DRAW</div>
+  <div class="pile" id="discardPile"><div class="box">${C.discard.length}</div>DISCARD</div>
+  <div id="hand">${C.hand.map((id,i)=>cardHTML(id,i,(Math.max(0,CARDS[id].cost-(G.upgraded[id]?1:0))>C.energy?'unaffordable ':'')+(C.selected===i?'selected':''))).join('')}</div>
+  <button class="btn" id="endTurn">END TURN ⏭</button>`;
+  document.querySelectorAll('#hand .card').forEach(e=>e.onclick=()=>clickCard(+e.dataset.idx));
+  document.querySelectorAll('.fighter.targetable').forEach(e=>e.onclick=()=>playSelected(+e.dataset.foe));
+  $('#endTurn').onclick=endTurn;
+}
+function needsTarget(c){return (c.fx.dmg&&!c.fx.aoe)||((c.fx.poison||c.fx.burn||c.fx.vuln||c.fx.weak)&&!c.fx.aoe&&!c.fx.block&&!c.fx.draw)}
+function clickCard(i){
+  if(C.busy||C.over)return;
+  const id=C.hand[i],c=CARDS[id],cost=Math.max(0,c.cost-(G.upgraded[id]?1:0));
+  if(cost>C.energy){toast('NOT ENOUGH ENERGY');return}
+  if(needsTarget(c)&&C.foes.filter(f=>!f.dead).length>1){C.selected=C.selected===i?-1:i;renderCombat();return}
+  const t=C.foes.findIndex(f=>!f.dead);
+  playCard(i,t);
+}
+function playSelected(foeI){if(C.selected<0)return;const i=C.selected;C.selected=-1;playCard(i,foeI)}
+function floatNum(x,y,text,color,size){
+  const e=el('div','dmgNum',text);e.style.cssText=`left:${x}px;top:${y}px;color:${color};font-size:${size||40}px`;
+  $('#stage').appendChild(e);setTimeout(()=>e.remove(),1300);
+}
+function foeXY(i){const p=ENEMY_POS[C.foes.length][i];return[p[0],p[1]+70]}
+function damageFoe(f,amt,i){
+  if(f.dead)return 0;
+  if(f.vuln>0)amt=Math.floor(amt*1.5);
+  const blocked=Math.min(f.block,amt);f.block-=blocked;amt-=blocked;f.hp-=amt;
+  const[x,y]=foeXY(i);
+  floatNum(x-30+rnd(-24,24),y,blocked&&!amt?'🛡️ BLOCKED':'−'+amt,amt>=18?'#ff5a3c':'#ffd76a',amt>=18?52:40);
+  const fig=$('#foe'+i);if(fig){fig.classList.remove('hit');void fig.offsetWidth;fig.classList.add('hit')}
+  if(amt>=16){$('#stage').classList.remove('shake');void $('#stage').offsetWidth;$('#stage').classList.add('shake')}
+  if(f.hp<=0&&!f.dead){f.dead=true;G.stats.kills++;logLine('💀 '+f.name+' destroyed!');floatNum(x-52,y-46,'💀 SLAIN!','#ff8a2a',34)}
+  if(f.boss&&f.phase===1&&f.hp>0&&f.hp<f.maxHp*.5){f.phase=2;f.str+=3;f.block+=18;toast('🔥 THE SOVEREIGN ENRAGES!');logLine('🔥 Sovereign phase 2: +3 Strength, +18 Block!')}
+  return amt;
+}
+function damageHero(amt){
+  const blocked=Math.min(C.block,amt);C.block-=blocked;amt-=blocked;G.hp-=amt;
+  floatNum(320,250,blocked&&!amt?'🛡️ BLOCKED':'−'+amt,'#ff7a8a',42);
+  const fig=$('#heroFig');if(fig){fig.classList.remove('hit');void fig.offsetWidth;fig.classList.add('hit')}
+  if(amt>=14){$('#stage').classList.remove('shake');void $('#stage').offsetWidth;$('#stage').classList.add('shake')}
+  if(G.hp<=0&&hasRelic(12)&&!G.plumeUsed){G.plumeUsed=true;G.hp=20;toast('🪶 PHOENIX PLUME SAVES YOU!');logLine('🪶 The plume burns — you rise at 20 HP!')}
+}
+function playCard(i,targetI){
+  const id=C.hand[i],c=CARDS[id],fx=c.fx,cost=Math.max(0,c.cost-(G.upgraded[id]?1:0));
+  if(cost>C.energy||C.busy)return;
+  C.energy-=cost;G.stats.cards++;
+  const cardEl=document.querySelector(`#hand .card[data-idx="${i}"]`);
+  if(cardEl)cardEl.classList.add('playing');
+  C.hand.splice(i,1);
+  const hero=$('#heroFig');if(hero&&fx.dmg){hero.classList.add('lungeR');setTimeout(()=>hero.classList.remove('lungeR'),260)}
+  const targets=fx.aoe?C.foes.map((f,j)=>j).filter(j=>!C.foes[j].dead):[targetI];
+  if(fx.self){G.hp-=fx.self;floatNum(320,250,'−'+fx.self,'#ff7a8a',34)}
+  if(fx.block){C.block+=fx.block;floatNum(320,300,'🛡️ +'+fx.block,'#7dd8f0',32)}
+  if(fx.lastStand){const b=Math.floor((G.maxHp-G.hp)/3);C.block+=b;floatNum(320,300,'🛡️ +'+b,'#7dd8f0',36)}
+  if(fx.str){C.str+=fx.str;floatNum(320,300,'💪 +'+fx.str,'#ffb340',34)}
+  if(fx.heal){G.hp=clamp(G.hp+fx.heal,0,G.maxHp);floatNum(320,300,'💚 +'+fx.heal,'#7de68a',34)}
+  if(fx.energy){C.energy+=fx.energy;floatNum(70,520,'⚡ +'+fx.energy,'#ffd76a',32)}
+  targets.forEach(j=>{const f=C.foes[j];if(!f||f.dead)return;
+    if(fx.dmg){let d=fx.dmg+C.str;if(fx.blockDmg)d+=C.block;if(fx.shatter&&f.vuln>0)d*=2;if(fx.execute&&f.hp<f.maxHp/2)d+=fx.execute;
+      if(C.weak>0)d=Math.floor(d*.75);
+      for(let h=0;h<(fx.hits||1);h++)setTimeout(()=>{damageFoe(f,d,j);if(hasRelic(7))G.hp=clamp(G.hp+1,0,G.maxHp);renderCombat()},h*190);}
+    if(fx.poison)f.poison+=fx.poison; if(fx.burn)f.burn+=fx.burn;
+    if(fx.vuln)f.vuln+=fx.vuln; if(fx.weak)f.weak+=fx.weak;
+  });
+  if(fx.harvest){const n=C.foes.filter(f=>!f.dead).length;G.hp=clamp(G.hp+fx.harvest*n,0,G.maxHp)}
+  if(fx.draw)drawCards(fx.draw);
+  (fx.exhaust?C.exhaust:C.discard).push(id);
+  logLine(c.icon+' '+c.name+' played.');
+  setTimeout(()=>{renderCombat();checkCombatEnd()},fx.dmg?420:60);
+}
+function checkCombatEnd(){
+  if(C.over)return true;
+  if(G.hp<=0){C.over=true;setTimeout(()=>renderEnd(false),700);return true}
+  if(C.foes.every(f=>f.dead)){C.over=true;setTimeout(combatVictory,750);return true}
+  return false;
+}
+function endTurn(){
+  if(C.busy||C.over)return;C.busy=true;C.selected=-1;
+  C.discard.push(...C.hand);C.hand=[];renderCombat();
+  let delay=350;
+  C.foes.forEach((f,i)=>{
+    if(f.dead)return;
+    /* damage over time */
+    const dot=f.poison+f.burn;
+    if(dot>0){setTimeout(()=>{f.hp-=dot;const[x,y]=foeXY(i);floatNum(x-26,y-30,'☠️🔥 −'+dot,'#b8e65d',32);
+      if(f.poison>0)f.poison--;if(f.burn>0)f.burn--;
+      if(f.hp<=0&&!f.dead){f.dead=true;G.stats.kills++;logLine('💀 '+f.name+' succumbs!')}renderCombat()},delay);delay+=520}
+    setTimeout(()=>{
+      if(f.dead||C.over)return;
+      f.block=0;
+      const it=intentOf(f),fig=$('#foe'+i);
+      if(it.kind==='atk'){if(fig)fig.classList.add('lunge');setTimeout(()=>{damageHero(it.val);logLine('⚔️ '+f.name+' hits for '+it.val+'.');renderCombat()},240)}
+      else if(it.kind==='def'){f.block+=it.val;logLine('🛡️ '+f.name+' braces (+'+it.val+' Block).')}
+      else if(it.kind==='buf'){f.str+=it.val;logLine('⬆️ '+f.name+' grows stronger!')}
+      else{C.weak+=it.val;C.vuln+=1;logLine('⬇️ '+f.name+' curses you: Weak + Vulnerable!')}
+      if(f.vuln>0)f.vuln--;if(f.weak>0)f.weak--;
+      f.moveI++;renderCombat();
+    },delay);delay+=780;
+  });
+  setTimeout(()=>{C.busy=false;if(!checkCombatEnd()){startTurn(false);renderCombat()}},delay+250);
+}
+document.addEventListener('keydown',e=>{
+  if(!C||!$('#scrCombat').classList.contains('on'))return;
+  if(e.key>='1'&&e.key<='9'){const i=+e.key-1;if(i<C.hand.length)clickCard(i)}
+  if(e.key==='e'||e.key==='E')endTurn();
+});
+/* ================= REWARDS & CHOICES ================= */
+function combatVictory(){
+  if(hasRelic(0))G.hp=clamp(G.hp+6,0,G.maxHp);
+  let gold=Math.round(ri(18,34)*(C.elite?2.2:1)*(C.boss?4:1)*(hasRelic(4)?1.4:1)*(C.elite&&hasRelic(13)?2:1));
+  G.gold+=gold;G.stats.goldEarned+=gold;renderTop();
+  if(C.boss){renderEnd(true);return}
+  if(C.elite){const ri2=gainRelic();renderChoice(`👹 ELITE SLAIN!`,
+    `Spoils: <b style="color:#ffd76a">+${gold} gold</b>${ri2>=0?` and a relic — <b style="color:#ffd76a">${RELICS[ri2][0]} ${RELICS[ri2][1]}</b>: ${RELICS[ri2][2]}`:''}. Now choose a card for your deck.`,
+    cardRewardHTML(),wireCardReward);return}
+  renderChoice('🏆 VICTORY!',`The floor is yours. Spoils: <b style="color:#ffd76a">+${gold} gold</b>. Choose a card to add to your deck — or skip to keep it lean.`,
+    cardRewardHTML(),wireCardReward);
+}
+function cardRewardHTML(){
+  const n=hasRelic(10)?4:3,pool=[];
+  while(pool.length<n){const r=Math.random();const c=pick(CARDS.filter(c=>c.rarity===(r<.58?'common':r<.88?'uncommon':'rare')));if(!pool.includes(c.id))pool.push(c.id)}
+  return `<div class="cardRow">${pool.map((id,i)=>cardHTML(id,i)).join('')}</div>
+  <button class="btn alt small" id="skipReward">SKIP — KEEP DECK LEAN</button>`;
+}
+function wireCardReward(){
+  document.querySelectorAll('#scrChoice .card').forEach(e=>e.onclick=()=>{
+    const name=e.querySelector('.cname').textContent.replace(' +','');
+    const c=CARDS.find(c=>c.name===name);G.deck.push(c.id);toast('🃏 '+c.name.toUpperCase()+' ADDED');renderMap()});
+  $('#skipReward').onclick=()=>renderMap();
+}
+function renderChoice(title,sub,body,wire){
+  show('scrChoice');renderTop();
+  $('#scrChoice').innerHTML=`<div class="choiceWrap"><h2>${title}</h2><div class="sub">${sub}</div>${body}</div>`;
+  if(wire)wire();
+}
+function renderRest(){
+  const heal=Math.round(G.maxHp*.3);
+  renderChoice('🏕️ CAMPFIRE','Emberlight flickers against the cathedral glass. The Spire is quiet — for now.',
+  `<div class="optRow">
+    <div class="opt panel" id="restHeal"><div class="ic">💤</div><h3>REST</h3><p>Heal <b style="color:#ffd76a">${heal} HP</b> (30% of max). Currently ${G.hp}/${G.maxHp}.</p></div>
+    <div class="opt panel" id="restSmith"><div class="ic">🔨</div><h3>SMITH</h3><p>Upgrade a card: it costs <b style="color:#ffd76a">1 less Energy</b> forever.</p></div>
+    <div class="opt panel" id="restDig"><div class="ic">⛏️</div><h3>DIG</h3><p>Search the ashes. Find <b style="color:#ffd76a">45–80 gold</b>… or nothing.</p></div>
+  </div>`,()=>{
+    $('#restHeal').onclick=()=>{G.hp=clamp(G.hp+heal,0,G.maxHp);toast('💚 +'+heal+' HP');renderMap()};
+    $('#restDig').onclick=()=>{const g=Math.random()<.8?ri(45,80):0;G.gold+=g;toast(g?'🪙 +'+g+' GOLD':'NOTHING BUT ASH');renderMap()};
+    $('#restSmith').onclick=()=>{
+      const ids=[...new Set(G.deck)].filter(id=>!G.upgraded[id]&&CARDS[id].cost>0).slice(0,4);
+      renderChoice('🔨 SMITH','Choose a card to upgrade — it will cost 1 less Energy for the rest of the run.',
+      `<div class="cardRow">${ids.map((id,i)=>cardHTML(id,i)).join('')}</div>`,()=>{
+        document.querySelectorAll('#scrChoice .card').forEach(e=>e.onclick=()=>{
+          const name=e.querySelector('.cname').textContent.replace(' +','');
+          const c=CARDS.find(c=>c.name===name);G.upgraded[c.id]=1;toast('🔨 '+c.name.toUpperCase()+' UPGRADED');renderMap()});
+      });
+    };
+  });
+}
+function renderShop(){
+  const stock=[];while(stock.length<3){const c=pick(CARDS);if(!stock.includes(c.id))stock.push(c.id)}
+  const price=id=>CARDS[id].rarity==='rare'?150:CARDS[id].rarity==='uncommon'?95:60;
+  renderChoice('🛒 THE EMBER MERCHANT',`"Fine wares, brave climber. Gold: <b style="color:#ffd76a">🪙 ${G.gold}</b>"`,
+  `<div class="shopGrid">${stock.map((id,i)=>`<div class="shopItem" data-id="${id}">${cardHTML(id,i)}<br><span class="priceTag">🪙 ${price(id)}</span></div>`).join('')}
+    <div class="opt panel" id="shopRemove" style="width:190px"><div class="ic">✂️</div><h3>REMOVE</h3><p>Cut a basic Strike from your deck.</p><div class="price">🪙 75</div></div>
+    <div class="opt panel" id="shopRelic" style="width:190px"><div class="ic">🏺</div><h3>RELIC</h3><p>A random relic, sight unseen.</p><div class="price">🪙 160</div></div>
+  </div><button class="btn" id="shopLeave">LEAVE SHOP →</button>`,()=>{
+    document.querySelectorAll('.shopItem').forEach(e=>e.onclick=()=>{const id=+e.dataset.id;
+      if(G.gold<price(id)){toast('NOT ENOUGH GOLD');return}
+      G.gold-=price(id);G.deck.push(id);e.classList.add('sold');renderTop();toast('🃏 '+CARDS[id].name.toUpperCase()+' BOUGHT')});
+    $('#shopRemove').onclick=e=>{if(G.gold<75){toast('NOT ENOUGH GOLD');return}
+      const i=G.deck.indexOf(0);if(i<0){toast('NO STRIKE TO REMOVE');return}
+      G.gold-=75;G.deck.splice(i,1);e.currentTarget.classList.add('disabled');renderTop();toast('✂️ DECK THINNED')};
+    $('#shopRelic').onclick=e=>{if(G.gold<160){toast('NOT ENOUGH GOLD');return}
+      G.gold-=160;const r=gainRelic();e.currentTarget.classList.add('disabled');
+      toast(r>=0?'🏺 '+RELICS[r][1].toUpperCase():'🏺 +80 GOLD INSTEAD')};
+    $('#shopLeave').onclick=()=>renderMap();
+  });
+}
+function renderEvent(){
+  const ev=pick(EVENTS);
+  renderChoice(ev.ic+' '+ev.t.toUpperCase(),ev.d,
+  `<div class="optRow">${ev.opts.map((o,i)=>`<div class="opt panel" data-i="${i}"><h3>${o[0]}</h3><p>${o[1]}</p></div>`).join('')}</div>`,()=>{
+    document.querySelectorAll('#scrChoice .opt').forEach(e=>e.onclick=()=>{
+      const msg=ev.opts[+e.dataset.i][2](G);renderTop();
+      if(G.hp<=0){renderEnd(false);return}
+      renderChoice(ev.ic+' '+ev.t.toUpperCase(),msg,`<button class="btn" id="evGo">CONTINUE THE CLIMB →</button>`,
+        ()=>{$('#evGo').onclick=()=>renderMap()});
+    });
+  });
+}
+function renderEnd(won){
+  show('scrChoice');renderTop();
+  renderChoice(won?'👑 THE SPIRE IS YOURS!':'💀 THE EMBERS CLAIM YOU',
+  won?'The Sovereign shatters into a thousand dawns. Below, the clouds part — and the world remembers your name, Ember Knight.':
+      `You fell on floor ${G.floor+1}. The Spire keeps your ashes… but every climb teaches the next.`,
+  `<div id="endStats">
+    <div class="statBox panel"><div class="v">${G.floor+1}/9</div><div class="k">FLOORS</div></div>
+    <div class="statBox panel"><div class="v">${G.stats.kills}</div><div class="k">SLAIN</div></div>
+    <div class="statBox panel"><div class="v">${G.stats.cards}</div><div class="k">CARDS PLAYED</div></div>
+    <div class="statBox panel"><div class="v">${G.deck.length}</div><div class="k">DECK SIZE</div></div>
+    <div class="statBox panel"><div class="v">${G.relics.length}</div><div class="k">RELICS</div></div>
+    <div class="statBox panel"><div class="v">🪙${G.stats.goldEarned}</div><div class="k">GOLD EARNED</div></div>
+  </div>
+  <button class="btn" id="againBtn" style="font-size:24px;padding:15px 52px">🔥 CLIMB AGAIN</button>`,
+  ()=>{$('#againBtn').onclick=()=>renderTitle()});
+  if(won)for(let i=0;i<26;i++)setTimeout(()=>floatNum(rnd(140,1100),rnd(120,420),pick(['✨','🔥','⭐','🎆']),'#ffd76a',ri(26,46)),i*110);
+}
+/* ================= STAGED SCENES FOR SCREENSHOTS (?shot=…) ================= */
+function stagedSetup(){
+  C.turn=3;C.energy=3;C.block=11;C.str=2;
+  C.hand=[33,26,27,24,15]; /* Grand Finale, Ember Dance, Bulwark, Phoenix Feather, Battle Trance */
+  C.draw=shuffle([...G.deck]);C.discard=[0,1,3,0];
+  C.log=['— Turn 3 —','🔥 Kindle applied 3 Burn.','⚔️ Rust Knight hits for 11.','🛡️ Cinder Guard: +6 Block.','⚔️ Battle joined!'];
+  C.foes.forEach((f,i)=>{f.hp=Math.round(f.maxHp*[.62,.78,.55][i%3]);f.burn=i===0?3:0;f.poison=i===1?4:0;f.vuln=i===0?2:0;f.moveI=0});
+  G.hp=Math.round(G.maxHp*.74);G.gold=187;
+  const spawnNums=()=>{const p=ENEMY_POS[C.foes.length];if(!p)return;
+    floatNum(p[0][0]-40,p[0][1]+34,'−26','#ff5a3c',54);
+    if(p[1])floatNum(p[1][0]-30,p[1][1]+24,'☠️🔥 −7','#b8e65d',34);
+    floatNum(322,282,'🛡️ +11','#7dd8f0',34)};
+  setTimeout(spawnNums,350);setInterval(spawnNums,1250);
+}
+function boot(){
+  const q=new URLSearchParams(location.search),shot=q.get('shot')||(location.hash.match(/shot=(\w+)/)||[])[1];
+  if(!shot){renderTitle();return}
+  newRun(1);G.shot=true;
+  if(shot==='cover'){renderTitle()}
+  else if(shot==='map'){G.hp=64;G.gold=187;G.relics=[0,3,8];G.floor=3;
+    G.map[0][1].done=true;G.map[1].forEach(n=>{if(G.map[0][1].next.includes(n))n.done=false});
+    const p1=G.map[0][1].next[0];p1.done=true;const p2=p1.next[0];p2.done=true;G.pos=p2;G.floor=2;renderMap()}
+  else if(shot==='combat'){G.floor=4;G.relics=[0,3,8,1];
+    C=null;startCombat(false,false,true);
+    /* force a readable 2-foe scene */
+    C.foes=[spawnEnemy(5,1.12),spawnEnemy(7,1.05)];stagedSetup();renderCombat();
+    setTimeout(()=>{floatNum(ENEMY_POS[2][0][0]-40,ENEMY_POS[2][0][1]+40,'−26','#ff5a3c',54);
+      floatNum(ENEMY_POS[2][1][0]-30,ENEMY_POS[2][1][1]+30,'☠️🔥 −7','#b8e65d',34)},500)}
+  else if(shot==='boss'){G.floor=8;G.relics=[0,3,8,1,12];startCombat(false,true,true);
+    C.hand=[32,33,29,27,35];C.foes[0].hp=Math.round(C.foes[0].maxHp*.46);C.foes[0].phase=2;C.foes[0].str=4;C.foes[0].burn=5;C.foes[0].vuln=1;
+    C.log=['— Turn 6 —','🔥 The Sovereign ENRAGES!','☄️ Meteor Fall: 24 to all!','⚔️ Sovereign hits for 18.'];C.turn=6;renderCombat();
+    setTimeout(()=>floatNum(840,190,'−38','#ff5a3c',58),500)}
+  else renderTitle();
+}
+boot();
+</script>
+</body></html>
