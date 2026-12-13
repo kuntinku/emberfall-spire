@@ -175,3 +175,9 @@ function refusalReport(dir: string, root: 'game' | 'app', caps: DossierCaps, err
     `(buildDossier stopped at the first it met: ${err.message})`,
   ].join('\n');
 }
+
+// EMBERFALL SPIRE v3 (blind round 3): dawn-cathedral rebuild of the
+// roguelike deckbuilder — animated combat, 44 cards, 16 enemies,
+// 14 relics, two-phase boss. The entrypoint above is the kit starter's
+// dossier builder; this note marks the v3 entry in the build log.
+console.log('EMBERFALL SPIRE v3 — climb, build, burn.');
